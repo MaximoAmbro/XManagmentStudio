@@ -2,15 +2,33 @@
 
 Herramienta para revisar y dejar de seguir, en X, las cuentas que no te siguen de vuelta. Corre desde tu propia sesión en x.com mediante un bookmarklet. No usa la API de X, tokens ni credenciales.
 
-Versión actual: 1.0.8. Cubre el Módulo 1, Mi cuenta.
+Versión actual: 1.1.0. Cubre el Módulo 1, Mi cuenta.
 
-Estado: la versión 1.0 quedó cerrada con la 1.0.6. La 1.0.7 y la 1.0.8 son parches. La lógica de dejar de seguir se revisa en la 1.1.
+Estado: la 1.1.0 es la primera versión con la lógica de dejar de seguir funcionando de punta a punta. La versión 1.0 quedó cerrada con la 1.0.6, y la 1.0.7 y la 1.0.8 fueron parches.
 
 ## Acceso
 
 Página principal: https://maximoambro.github.io/XManagmentStudio/
 
-La versión 1.0.8 tiene acceso abierto. Cualquiera puede instalar el bookmarklet desde esa página.
+La versión 1.1.0 tiene acceso abierto. Cualquiera puede instalar el bookmarklet desde esa página.
+
+### Cambios en 1.1.0
+
+Si tenías el marcador de la 1.0.8, borralo y arrastrá el nuevo.
+
+**Qué pasó en la 1.0.x.** En la prueba real se vio que los botones del perfil en x.com no tienen `data-testid`. Los selectores de la 1.0.x (`profileActions`, `unfollowButton`, `followButton` y `confirmUnfollow`) no coincidían con nada, así que ninguna prueba real llegó a hacer un click de dejar de seguir. El historial real no tiene ni un `ok`. Las pruebas automáticas pasaban porque simulaban botones con `data-testid`.
+
+**Cómo se verificó el cambio.** Los selectores nuevos salen de lo que muestra x.com en el perfil de una cuenta seguida, con la marca "Te sigue": un botón con `aria-label` "Dejar de seguir a @cuenta" y texto "Siguiendo", y al tocarlo un diálogo `[role="dialog"]` con los botones "Cancelar" y "Dejar de seguir". Por ahora hay un solo ejemplo verificado. La primera ejecución real tiene que confirmarlo con otras cuentas. Las pruebas automáticas ahora simulan esa misma estructura, sin `data-testid`.
+
+- Dejar de seguir funciona con los selectores nuevos. El script toca el botón "Siguiendo" solo si su `aria-label` nombra a la cuenta de la cola. Si nombra a otra, no hace click y registra el error.
+- Después de confirmar, espera que el diálogo se cierre y que el botón "Siguiendo" de esa cuenta ya no esté. No usa el botón "Seguir" para verificar: ese botón queda para la 1.3.
+- La marca "Te sigue" se sigue revisando en el perfil antes de cada acción. Si aparece, la cuenta queda como `mutual`, sin click.
+- **No hay tope diario ni por sesión.** El bloque "Topes" del panel solo informa cuántas acciones van en la sesión y en el día. La cola no se frena por cantidad. **El riesgo para tu cuenta lo asumís vos.**
+- Se quitó la pausa larga de 5 a 15 minutos. En su lugar hay un cooldown de 1 a 5 minutos cada 5 a 10 acciones `ok`, las dos cosas al azar. El número se vuelve a sortear después de cada cooldown. La espera de 35 a 85 segundos entre acciones sigue igual.
+- **Cuentas sin verificar.** Si al reanudar no se puede confirmar que seguís a la cuenta interrumpida, o si el perfil de una cuenta no muestra el botón de dejar de seguir, la cuenta se salta. Queda en el historial como `unverified` con el motivo, no suma a ningún contador (sesión, día ni cooldown) y la cola sigue con la siguiente. Revisala a mano. Una cola nueva la vuelve a incluir.
+- Si al tocar "Reanudar cola" el diálogo de confirmación quedó abierto, el script toca "Cancelar" (o manda Esc) y sigue. Si no se cierra, la cola queda en pausa por error.
+- Los tres modos arman la cola a partir del último escaneo verificado, sin las cuentas que ya están cerradas en el historial. No piden doble confirmación.
+- La selección vive en el panel: se conserva entre pausas y reanudaciones en la misma pestaña, y se borra al recargar.
 
 ### Cambios en 1.0.8
 
@@ -104,7 +122,7 @@ Si tenías el marcador de la 1.0.1, borralo y arrastrá el nuevo. Si la pestaña
 
 ## Advertencia de riesgo
 
-Usar automatizaciones puede contravenir las reglas de X y provocar restricciones o el cierre de la cuenta. Los valores por defecto (pausas largas, 20 acciones por sesión, 100 por día) reducen el riesgo pero no lo eliminan. Si X muestra una advertencia, el proceso se detiene. Antes de reanudar, revisá tu cuenta y esperá.
+Usar automatizaciones puede contravenir las reglas de X y provocar restricciones o el cierre de la cuenta. Desde la 1.1.0 no hay tope diario ni por sesión: el script deja de seguir a toda la cola, con una espera de 35 a 85 segundos entre acciones y un cooldown de 1 a 5 minutos cada 5 a 10 acciones. Esos valores reducen el riesgo, pero no lo eliminan, y el riesgo para tu cuenta lo asumís vos. Si X muestra una advertencia, el proceso se detiene. Antes de reanudar, revisá tu cuenta y esperá.
 
 Usalo bajo tu responsabilidad.
 
@@ -154,14 +172,16 @@ El botón de la acción es la única confirmación. Al tocarlo, se arma la cola 
 
 Cualquier parada pausa la cola y la deja guardada: "Detener", la pestaña oculta, un error o una advertencia. La cola solo se borra con "Descartar cola" o cuando no le quedan cuentas.
 
-Para cada cuenta, el script abre su perfil, confirma que muestra "@cuenta", verifica que la seguís y que no tiene la marca "Te sigue", toca "Siguiendo" y confirma. Si la cuenta te sigue desde el escaneo, se omite.
+Para cada cuenta, el script abre su perfil y confirma que muestra "@cuenta". Si aparece la marca "Te sigue", la registra como `mutual` y no toca nada. Si no, busca el botón "Siguiendo" cuyo `aria-label` dice "Dejar de seguir a @cuenta", lo toca y confirma en el diálogo con "Dejar de seguir". Si el botón nombra a otra cuenta, no hace click y registra el error. Si el perfil no muestra el botón, la cuenta se salta como `unverified`.
+
+Cada 5 a 10 acciones `ok` hay un cooldown de 1 a 5 minutos, con su línea en el log. No hay tope: la cola sigue hasta terminar, salvo que la pauses o que X muestre una advertencia.
 
 ### Barra de estado
 
-- Estado: inactivo, activo, pausado (pausa larga, error, pestaña oculta, detenido por el usuario, pestaña recargada, otra versión cargada o esperando tu decisión), detenido (advertencia o tope).
-- Sesión: acciones hechas en esta pestaña sobre el tope por sesión.
-- Hoy: acciones del día sobre el tope diario. Se reinicia con la fecha local.
-- Pausa larga en: acciones que faltan para la próxima pausa larga.
+- Estado: inactivo, activo, pausado (cooldown, error, pestaña oculta, detenido por el usuario, pestaña recargada, otra versión cargada o esperando tu decisión), detenido (advertencia).
+- Sesión: acciones `ok` hechas en esta pestaña. Solo informa.
+- Hoy: acciones `ok` del día. Se reinicia con la fecha local. Solo informa.
+- Cooldown en: acciones `ok` que faltan para el próximo cooldown.
 - Espera: tiempo restante de la espera en curso.
 
 ### Botones de control
@@ -179,11 +199,11 @@ Para cada cuenta, el script abre su perfil, confirma que muestra "@cuenta", veri
 |---|---|
 | Espera entre acciones de escritura | 35 a 85 segundos, aleatorio |
 | Espera entre lecturas del escaneo | 1 a 5 segundos, aleatorio |
-| Pausa larga | cada 8 a 12 acciones, de 5 a 15 minutos |
-| Tope por sesión | 20 acciones |
-| Tope por día | 100 acciones |
+| Cooldown | cada 5 a 10 acciones `ok`, de 1 a 5 minutos |
+| Tope por sesión | ninguno (el panel muestra la cantidad) |
+| Tope por día | ninguno (el panel muestra la cantidad) |
 
-Los topes se pueden cambiar desde el panel (sección "Topes"). El resto se cambia en `config.js`.
+La sección "Topes" del panel es informativa: muestra cuántas acciones van y la referencia anterior (20 por sesión y 100 por día), sin frenar nada. Los valores se cambian en `config.js`.
 
 Hay un solo proceso activo a la vez, también entre pestañas.
 
@@ -207,15 +227,15 @@ Todo se guarda en el `localStorage` de x.com:
 | `xms.history` | historial de acciones: cuenta, acción, resultado, fecha y hora |
 | `xms.queue` | cola pendiente |
 | `xms.daily` | contador del día |
-| `xms.settings` | topes elegidos en el panel |
+| `xms.settings` | topes elegidos en el panel hasta la 1.0.8, sin uso desde la 1.1.0 |
 | `xms.scan` | último escaneo, o el escaneo parcial en curso o pausado |
-| `xms.state` | estado del proceso y contador de pausa larga |
+| `xms.state` | estado del proceso y contador del cooldown |
 | `xms.errors` | errores registrados |
 | `xms.log` | últimas líneas del log del panel |
 
 El contador de sesión va en `sessionStorage`. Se reinicia al abrir una pestaña nueva, no al recargar.
 
-Una cuenta registrada como hecha en el historial no se vuelve a procesar. Cada operación fallida se reintenta hasta 2 veces con espera creciente (15 y 30 segundos). Si sigue fallando, el proceso se pausa y el error queda registrado. La cuenta queda primera en la cola.
+Una cuenta registrada como hecha en el historial (`ok` o `mutual`) no se vuelve a procesar. Una cuenta `unverified` se saca solo de la cola en curso: una cola nueva la vuelve a incluir. Cada operación fallida se reintenta hasta 2 veces con espera creciente (15 y 30 segundos). Si sigue fallando, el proceso se pausa y el error queda registrado. La cuenta queda primera en la cola.
 
 El historial se escribe antes de sacar la cuenta de la cola. Si algo corta entre los dos pasos, la cola se limpia contra el historial en la siguiente vuelta.
 
@@ -229,7 +249,8 @@ El historial se escribe antes de sacar la cuenta de la cola. Si algo corta entre
 - rutas que cuentan como redirección a verificación;
 - etiquetas del enlace al perfil propio (`profileLabels`), de la marca "Te sigue" (`followsYouLabels`), del botón "Siguiendo" de cada fila (`followingLabels`) y rutas que nunca son un usuario (`reservedPaths`);
 - rangos de pausas, reintentos y tiempos de espera;
-- topes por defecto;
+- referencia de topes, solo para mostrar;
+- etiquetas del botón de dejar de seguir (`unfollowAriaPrefixes`), de la confirmación (`confirmUnfollowLabels`) y de cancelar (`cancelLabels`);
 - claves de almacenamiento.
 
 Cuando X cambia su interfaz, lo normal es que solo haya que tocar los selectores.
@@ -248,6 +269,7 @@ Cuando X cambia su interfaz, lo normal es que solo haya que tocar los selectores
 - El proceso no corre en segundo plano. Con la pestaña de X oculta, el navegador frena los temporizadores y X no dibuja las filas que no están a la vista, así que el script pausa el escaneo o la cola. El escaneo se reanuda a mano con "Reanudar escaneo" y la cola con "Reanudar cola".
 - Si la ventana es muy angosta, X esconde el enlace al perfil y el chequeo de sesión falla. Agrandá la ventana.
 - Los `aria-label` dependen del idioma de la interfaz de X. Si usás un idioma distinto de español o inglés, agregá la etiqueta del enlace al perfil en `profileLabels`.
+- El prefijo del `aria-label` del botón de dejar de seguir solo está verificado en español ("Dejar de seguir a @"). Con la interfaz en otro idioma, el botón no se encuentra y las cuentas se saltan como `unverified`, sin clicks.
 - Depende del DOM de X. Si X cambia los selectores, el escaneo o la acción fallan hasta actualizar `config.js`.
 - Los textos "Te sigue" y "Siguiendo" dependen del idioma de la interfaz. Si usás otro idioma, agregá la marca en `followsYouLabels` y el texto del botón en `followingLabels`.
 - Si pasás el mouse sobre el botón "Siguiendo" de una fila mientras escanea, X puede cambiar su texto y esa fila no se cuenta en esa ronda. Dejá el mouse fuera de la lista.
@@ -264,9 +286,9 @@ La versión 1.0 (Módulo 1, Mi cuenta: escaneo de following, non-mutuals y accio
 
 | Versión | Alcance |
 |---|---|
-| 1.1 | Lógica de dejar de seguir. |
-| 1.2 | Scrapeo de otra cuenta: followers de un @usuario y seguir a N cuentas con tope. |
-| 1.3 | Cuentas con interacción directa: likes, retweets y citas de un tweet propio. Seguir a todos, a los seleccionados o a N. |
+| 1.1 | Lógica de dejar de seguir. Cerrada con la 1.1.0. |
+| 1.2 | Scrapear otra cuenta: followers de un @usuario. |
+| 1.3 | Interacciones directas (likes, retweets y citas de un tweet propio) y lógica de seguir. |
 | 2.0 | Traducción a español, inglés, portugués, turco, indonesio, árabe (con soporte RTL) e hindi. |
 | 2.1 | Control de acceso por administrador. |
 | 3.0 | Funcionamiento continuo y rápido, sin provocar el cierre de la cuenta por scrapeo sospechoso. |

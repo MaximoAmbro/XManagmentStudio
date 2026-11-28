@@ -1,5 +1,5 @@
 /*
- * XManagmentStudio 1.0.8 - Modulo 1, Mi cuenta.
+ * XManagmentStudio 1.1.0 - Modulo 1, Mi cuenta.
  * Corre en x.com dentro de la sesion del usuario. Requiere window.XMS_CONFIG (config.js).
  * No usa la API de X ni credenciales. Lee y actua sobre el DOM.
  */
@@ -98,19 +98,6 @@
     return d.getFullYear() + '-' + m + '-' + day;
   }
 
-  function getSettings() {
-    var s = load(K.settings, {});
-    return {
-      perSession: toPosInt(s.perSession, C.limits.perSession),
-      perDay: toPosInt(s.perDay, C.limits.perDay)
-    };
-  }
-
-  function toPosInt(v, fallback) {
-    var n = parseInt(v, 10);
-    return isFinite(n) && n > 0 ? n : fallback;
-  }
-
   function getDaily() {
     var d = load(K.daily, null);
     if (!d || d.date !== todayKey()) {
@@ -199,7 +186,7 @@
   }
 
   function getPState() {
-    return load(K.state, { status: 'idle', reason: '', sinceLong: 0, longAt: 0 });
+    return load(K.state, { status: 'idle', reason: '', sinceCooldown: 0, cooldownAt: 0 });
   }
 
   function setPState(patch) {
@@ -826,7 +813,8 @@
       try {
         return await fn();
       } catch (e) {
-        if (isControlError(e)) throw e;
+        // Una cuenta sin verificar no se reintenta: se salta.
+        if (isControlError(e) || e instanceof UnverifiedError) throw e;
         if (attempt >= T.maxRetries) {
           logError(context, e.message);
           throw e;
@@ -1090,116 +1078,184 @@
     return btn.disabled || btn.getAttribute('aria-disabled') === 'true';
   }
 
-  function profileButtons() {
+  // Cuenta que no se pudo verificar: se saca de la cola actual sin click y sin sumar a nada.
+  function UnverifiedError(detail) { this.name = 'UnverifiedError'; this.message = detail; }
+  UnverifiedError.prototype = Object.create(Error.prototype);
+
+  var UNVERIFIED_RESUME = 'No se pudo verificar al reanudar. Revisar a mano.';
+  var UNVERIFIED_ACTION = 'No se encontró el botón de dejar de seguir en el perfil. Revisar a mano.';
+
+  var unfollowPrefixes = C.unfollowAriaPrefixes.map(function (t) { return String(t).toLowerCase(); });
+  var confirmLabels = C.confirmUnfollowLabels.map(function (t) { return String(t).trim(); });
+  var cancelLabels = C.cancelLabels.map(function (t) { return String(t).trim(); });
+
+  function btnText(b) { return (b.textContent || '').trim(); }
+
+  // Botones de dejar de seguir dentro de main: texto exacto de followingLabels y aria-label
+  // que empieza con un prefijo de unfollowAriaPrefixes. Devuelve [{ btn, handle }].
+  function unfollowTriggers() {
     var main = document.querySelector(SEL.main);
-    if (!main) return null;
-    var box = main.querySelector(SEL.profileActions);
-    if (!box) return null;
-    return {
-      unfollow: box.querySelector(SEL.unfollowButton),
-      follow: box.querySelector(SEL.followButton)
-    };
+    if (!main) return [];
+    var out = [];
+    var btns = main.querySelectorAll(SEL.button);
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i];
+      if (b.closest('#' + C.ui.rootId)) continue;
+      if (followingLabels.indexOf(btnText(b)) === -1) continue;
+      var label = (b.getAttribute('aria-label') || '').trim();
+      for (var j = 0; j < unfollowPrefixes.length; j++) {
+        if (label.toLowerCase().indexOf(unfollowPrefixes[j]) !== 0) continue;
+        var hd = label.slice(unfollowPrefixes[j].length).trim();
+        out.push({ btn: b, handle: hd });
+        break;
+      }
+    }
+    return out;
   }
 
-  // Devuelve 'ok' (accion de escritura hecha), 'already' o 'mutual' (sin escritura).
-  async function unfollowOne(handle) {
+  // { trigger, others }: trigger es el boton cuyo handle coincide con la cuenta objetivo.
+  // others son los handles de disparadores que no coinciden.
+  function findTrigger(handle) {
+    var key = handle.toLowerCase();
+    var res = { trigger: null, others: [] };
+    unfollowTriggers().forEach(function (t) {
+      if (t.handle.toLowerCase() === key) { if (!res.trigger) res.trigger = t.btn; }
+      else res.others.push(t.handle);
+    });
+    return res;
+  }
+
+  // Dialogo de confirmacion abierto: [role="dialog"] con un boton de confirmLabels.
+  function confirmDialog() {
+    var dialogs = document.querySelectorAll(SEL.dialog);
+    for (var i = 0; i < dialogs.length; i++) {
+      if (dialogs[i].closest('#' + C.ui.rootId)) continue;
+      var btns = dialogs[i].querySelectorAll(SEL.button);
+      var confirm = null;
+      var cancel = null;
+      for (var j = 0; j < btns.length; j++) {
+        var t = btnText(btns[j]);
+        if (!confirm && confirmLabels.indexOf(t) !== -1) confirm = btns[j];
+        if (!cancel && cancelLabels.indexOf(t) !== -1) cancel = btns[j];
+      }
+      if (confirm) return { dialog: dialogs[i], confirm: confirm, cancel: cancel };
+    }
+    return null;
+  }
+
+  // Cierra el dialogo de confirmacion con "Cancelar" o, si no esta, con Esc.
+  async function cancelDialog() {
+    var d = confirmDialog();
+    if (!d) return true;
+    if (d.cancel) {
+      logMsg('Diálogo de confirmación abierto. Se toca "' + btnText(d.cancel) + '".');
+      d.cancel.click();
+    } else {
+      logMsg('Diálogo de confirmación abierto, sin botón de cancelar. Se manda Esc.');
+      var target = d.dialog || document.body;
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+    }
+    try {
+      await waitFor(function () { return !confirmDialog(); }, T.elementTimeout, 'que se cierre el diálogo de confirmación');
+      logMsg('Diálogo de confirmación cerrado.');
+      return true;
+    } catch (e) {
+      if (isControlError(e)) throw e;
+      return false;
+    }
+  }
+
+  // Espera el perfil de handle: ruta, "@handle" exacto en main y un disparador (propio o ajeno).
+  // Devuelve { found, others, followsYou }. found false: el perfil cargo sin disparador propio.
+  // Si el perfil no carga, lanza error comun (reintentos).
+  async function openProfile(handle) {
     var path = route('profile', handle);
     var at = '@' + handle.toLowerCase();
     var isHandleText = function (t) { return t.toLowerCase() === at; };
-    navigate(path);
-    // El perfil cargado tiene que mostrar exactamente "@handle" dentro de main.
-    await waitFor(function () {
+    var loaded = function () {
       if (!samePath(location.pathname, path)) return false;
       var main = document.querySelector(SEL.main);
-      if (!main || !findExactText(main, isHandleText)) return false;
-      var b = profileButtons();
-      return b && (b.unfollow || b.follow);
-    }, T.navTimeout, 'el perfil de @' + handle);
-
-    if (findExactText(document.querySelector(SEL.main), isFollowsYouText)) return 'mutual';
-
-    var b = profileButtons();
-    if (!b.unfollow && b.follow) return 'already';
-    if (isDisabled(b.unfollow)) throw new WarnError('Botón de dejar de seguir deshabilitado en @' + handle);
-
-    b.unfollow.click();
-    await sleep(rand(T.clickSettle));
-    var confirm = await waitFor(function () { return document.querySelector(SEL.confirmUnfollow); },
-      T.elementTimeout, 'la confirmación de X');
-    if (isDisabled(confirm)) throw new WarnError('Confirmación deshabilitada en @' + handle);
-    confirm.click();
-
+      return !!(main && findExactText(main, isHandleText));
+    };
+    navigate(path);
+    await waitFor(loaded, T.navTimeout, 'el perfil de @' + handle);
+    var f;
     try {
       await waitFor(function () {
-        var bb = profileButtons();
-        return bb && bb.follow && !bb.unfollow;
-      }, T.confirmTimeout, 'el cambio de estado en @' + handle);
+        if (!loaded()) return false;
+        f = findTrigger(handle);
+        return f.trigger || f.others.length;
+      }, T.navTimeout, 'el botón de dejar de seguir de @' + handle);
+    } catch (e) {
+      if (isControlError(e)) throw e;
+    }
+    f = findTrigger(handle);
+    return {
+      found: !!f.trigger,
+      others: f.others,
+      followsYou: !!findExactText(document.querySelector(SEL.main), isFollowsYouText)
+    };
+  }
+
+  function mismatchError(handle, others) {
+    var msg = 'El botón de dejar de seguir de @' + handle + ' no coincide: el aria-label nombra a @' + others.join(', @') +
+      '. No se hizo click.';
+    logError('Disparador', msg);
+    return new Error(msg);
+  }
+
+  // Devuelve 'ok' (accion de escritura hecha) o 'mutual' (sin escritura).
+  // Lanza UnverifiedError si el perfil cargo sin el boton de dejar de seguir.
+  async function unfollowOne(handle) {
+    var p = await openProfile(handle);
+    // Verificacion previa: la marca "Te sigue" en el perfil la vuelve mutual, sin click.
+    if (p.followsYou) return 'mutual';
+    if (!p.found && p.others.length) throw mismatchError(handle, p.others);
+    if (!p.found) throw new UnverifiedError(UNVERIFIED_ACTION);
+
+    var trigger = findTrigger(handle).trigger;
+    if (!trigger) throw new Error('El botón de dejar de seguir de @' + handle + ' desapareció antes del click.');
+    if (isDisabled(trigger)) throw new WarnError('Botón de dejar de seguir deshabilitado en @' + handle);
+
+    trigger.click();
+    await sleep(rand(T.clickSettle));
+    var d = await waitFor(confirmDialog, T.elementTimeout, 'el diálogo de confirmación de X');
+    if (isDisabled(d.confirm)) throw new WarnError('Confirmación deshabilitada en @' + handle);
+    d.confirm.click();
+
+    // Verificacion posterior: el dialogo se cerro y no queda un "Siguiendo" de esta cuenta.
+    var done = function () { return !confirmDialog() && !findTrigger(handle).trigger; };
+    try {
+      await waitFor(done, T.confirmTimeout, 'el cambio de estado en @' + handle);
     } catch (e) {
       // Si la advertencia llega despues de que la accion se completo, se registra igual.
-      var after = profileButtons();
-      if (e instanceof WarnError && after && after.follow && !after.unfollow) e.completed = true;
+      if (e instanceof WarnError && done()) e.completed = true;
       throw e;
     }
     return 'ok';
   }
 
-  // Que selectores aparecen hoy en el perfil abierto, para decidir y para el log.
-  function profileEvidence() {
-    var main = document.querySelector(SEL.main);
-    var box = main ? main.querySelector(SEL.profileActions) : null;
-    return {
-      main: !!main,
-      box: !!box,
-      unfollow: !!(box && box.querySelector(SEL.unfollowButton)),
-      follow: !!(box && box.querySelector(SEL.followButton))
-    };
-  }
-
-  function evidenceText(ev) {
-    return 'profileActions ' + (ev.box ? 'sí' : 'no') + ', unfollowButton ' + (ev.unfollow ? 'sí' : 'no') +
-      ', followButton ' + (ev.follow ? 'sí' : 'no');
-  }
-
-  // Solo lectura: abre el perfil y decide con evidencia positiva.
-  // 'following' solo si aparece unfollowButton. 'not_following' solo si aparecen
-  // profileActions y followButton, sin unfollowButton. Cualquier otra cosa es error.
+  // Solo lectura, para la cuenta interrumpida. 'following' solo si aparece el disparador con
+  // el handle correcto. Cualquier otro resultado es 'unknown': nunca devuelve "ya no la seguis".
   async function readFollowState(handle) {
-    var path = route('profile', handle);
-    var at = '@' + handle.toLowerCase();
-    var isHandleText = function (t) { return t.toLowerCase() === at; };
     var t0 = Date.now();
     logMsg('Revisando el perfil de @' + handle + ' antes de retomar la acción.');
-    navigate(path);
+    var p;
     try {
-      await waitFor(function () {
-        if (!samePath(location.pathname, path)) return false;
-        var main = document.querySelector(SEL.main);
-        if (!main || !findExactText(main, isHandleText)) return false;
-        var ev = profileEvidence();
-        return ev.unfollow || (ev.box && ev.follow);
-      }, T.navTimeout, 'el perfil de @' + handle);
+      p = await openProfile(handle);
     } catch (e) {
       if (isControlError(e)) throw e;
-      var miss = profileEvidence();
-      var detail = 'Estado de @' + handle + ' sin evidencia suficiente tras ' + Math.round((Date.now() - t0) / 1000) +
-        ' s: ' + evidenceText(miss) + '. Selectores: ' + SEL.profileActions + ', ' + SEL.unfollowButton + ', ' + SEL.followButton + '.';
-      logError('readFollowState', detail);
-      throw new Error(detail);
+      logMsg('@' + handle + ': el perfil no cargó (' + e.message + ').');
+      return 'unknown';
     }
-    var ev = profileEvidence();
     var secs = Math.round((Date.now() - t0) / 1000);
-    if (ev.unfollow) {
-      logMsg('@' + handle + ': todavía la seguís. Evidencia: unfollowButton (' + SEL.unfollowButton + '). ' + secs + ' s.');
+    if (p.found) {
+      logMsg('@' + handle + ': todavía la seguís. Evidencia: botón "' + followingLabels.join('" o "') + '" con aria-label "' +
+        C.unfollowAriaPrefixes[0] + handle + '". ' + secs + ' s.');
       return 'following';
     }
-    if (ev.box && ev.follow) {
-      logMsg('@' + handle + ': ya no la seguís. Evidencia: profileActions (' + SEL.profileActions + ') y followButton (' +
-        SEL.followButton + '), sin unfollowButton. ' + secs + ' s.');
-      return 'not_following';
-    }
-    var det = 'Estado de @' + handle + ' cambió durante la lectura: ' + evidenceText(ev) + '.';
-    logError('readFollowState', det);
-    throw new Error(det);
+    logMsg('@' + handle + ': sin evidencia del estado. ' + (p.others.length ? 'Disparadores de otras cuentas: @' + p.others.join(', @') + '. ' : 'Sin botón de dejar de seguir. ') + secs + ' s.');
+    return 'unknown';
   }
 
   function buildTargets(mode) {
@@ -1213,29 +1269,21 @@
     return [];
   }
 
-  function capReason() {
-    var s = getSettings();
-    if (getSessionCount() >= s.perSession) return 'Tope de sesión alcanzado (' + s.perSession + '). Abrí una pestaña nueva o subí el tope.';
-    if (getDaily().count >= s.perDay) return 'Tope diario alcanzado (' + s.perDay + '). La cola queda guardada para mañana.';
-    return null;
+  // Cuenta una accion ok para el cooldown.
+  function countForCooldown() {
+    return setPState({ sinceCooldown: (getPState().sinceCooldown || 0) + 1 });
   }
 
   // opts.resumed: la cola arranco desde Reanudar cola. Solo en ese caso, y solo antes de
-  // la primera accion, se revisa si la hoja de confirmacion quedo abierta.
+  // la primera accion, se revisa si el dialogo de confirmacion quedo abierto.
   async function processQueue(opts) {
     var checkSheet = !!(opts && opts.resumed);
     var ps = getPState();
-    if (!ps.longAt) ps = setPState({ sinceLong: 0, longAt: rand(T.longPauseEvery) });
+    if (!ps.cooldownAt) ps = setPState({ sinceCooldown: 0, cooldownAt: rand(T.cooldownEvery) });
 
     for (;;) {
       var q = reconcileQueue();
       if (!q) break;
-
-      var cap = capReason();
-      if (cap) {
-        setStatus('stopped_cap', cap);
-        return;
-      }
 
       var handle = q.items[0];
       setStatus('running', 'Procesando @' + handle + '. Quedan ' + q.items.length + '.');
@@ -1243,18 +1291,18 @@
       // Se reinicia en cada vuelta: con var y sin valor, conservaria el de la cuenta anterior
       // y se saltaria unfollowOne (bug de 1.0.6).
       var result = null;
+      var detail = '';
       var inAction = false;
       try {
         // Si la pestana ya esta oculta o hubo Detener, se pausa antes de empezar la accion.
         guard();
-        // Al reanudar, hoja de confirmacion abierta de una accion anterior: no se toca nada.
-        // Con los selectores actuales no hay forma verificable de saber de que cuenta es.
-        var sheetOpen = checkSheet && !!document.querySelector(SEL.confirmUnfollow);
+        // Al reanudar, un dialogo de confirmacion abierto se cancela antes de seguir.
+        var sheetOpen = checkSheet && !!confirmDialog();
         checkSheet = false;
-        if (sheetOpen) {
-          var sheetMsg = 'La hoja de confirmación de X sigue abierta (' + SEL.confirmUnfollow + ') antes de procesar @' + handle +
-            '. No se hace ningún click. Cerrala a mano y apretá Reanudar cola.';
-          logError('Hoja de confirmación', sheetMsg);
+        if (sheetOpen && !(await cancelDialog())) {
+          var sheetMsg = 'El diálogo de confirmación de X sigue abierto antes de procesar @' + handle +
+            ' y no se pudo cerrar. No se hace ningún click. Cerralo a mano y apretá Reanudar cola.';
+          logError('Diálogo de confirmación', sheetMsg);
           setStatus('paused_error', sheetMsg);
           return;
         }
@@ -1262,15 +1310,17 @@
         var wasInterrupted = q.interrupted && q.interrupted.toLowerCase() === handle.toLowerCase();
         if (wasInterrupted) {
           // Accion interrumpida por una parada: se revisa el perfil antes de repetirla.
-          var state = await withRetry('Revisar @' + handle, function () { return readFollowState(handle); });
-          if (state === 'not_following') {
-            result = 'ok';
-            logMsg('@' + handle + ': la acción interrumpida ya se había completado. Se registra sin repetir el click.');
-          } else {
+          var state = await readFollowState(handle);
+          if (state === 'following') {
             logMsg('@' + handle + ': la acción interrumpida no se completó. Se reintenta.');
+          } else {
+            result = 'unverified';
+            detail = UNVERIFIED_RESUME;
           }
         }
-        if (!result) result = await withRetry('Dejar de seguir @' + handle, function () { return unfollowOne(handle); });
+        if (!result) {
+          result = await withRetry('Dejar de seguir @' + handle, function () { return unfollowOne(handle); });
+        }
       } catch (e) {
         // Parada en medio de una accion (pestana oculta, Detener o advertencia sin
         // accion completada): queda interrumpida y se revisa al reanudar.
@@ -1291,41 +1341,49 @@
           markRow(handle);
           incSession();
           incDaily();
-          setPState({ sinceLong: (getPState().sinceLong || 0) + 1 });
+          countForCooldown();
+          logMsg('Dejaste de seguir a @' + handle + '.');
         }
         if (e instanceof WarnError || e instanceof StopError) throw e;
-        addHistory(handle, 'unfollow', 'error', e.message);
-        setStatus('paused_error', 'Falló @' + handle + ' tras ' + T.maxRetries + ' reintentos: ' + e.message);
-        return;
+        if (e instanceof UnverifiedError) {
+          result = 'unverified';
+          detail = e.message;
+        } else {
+          addHistory(handle, 'unfollow', 'error', e.message);
+          setStatus('paused_error', 'Falló @' + handle + ' tras ' + T.maxRetries + ' reintentos: ' + e.message);
+          return;
+        }
       }
 
       // Primero el historial, despues la cola. Si algo corta entre ambos,
-      // reconcileQueue limpia la cola en la siguiente vuelta.
-      addHistory(handle, 'unfollow', result);
+      // reconcileQueue limpia la cola en la siguiente vuelta. unverified no es estado final:
+      // se saca de esta cola, pero una cola nueva la vuelve a incluir.
+      addHistory(handle, 'unfollow', result, detail);
       q.items.shift();
       delete q.interrupted;
       saveQueue(q, 'cola terminada');
-      markRow(handle, result);
+      if (result !== 'unverified') markRow(handle, result);
 
       if (result === 'ok') {
         incSession();
         incDaily();
-        ps = setPState({ sinceLong: (getPState().sinceLong || 0) + 1 });
+        ps = countForCooldown();
         logMsg('Dejaste de seguir a @' + handle + '.');
-      } else if (result === 'already') {
-        logMsg('@' + handle + ' ya no estaba en tu following.');
+      } else if (result === 'unverified') {
+        logMsg('@' + handle + ': cuenta sin verificar, se salta. Motivo: ' + detail + ' Queda en el historial como unverified y no suma a ningún contador.');
       } else {
         logMsg('@' + handle + ' te sigue. Se omite.');
       }
       render();
 
       if (!reconcileQueue()) break;
-      if (capReason()) continue;
 
-      if (result === 'ok' && ps.sinceLong >= ps.longAt) {
-        setStatus('long_pause', 'Pausa larga.');
-        await sleep(rand(T.longPauseDuration), 'Pausa larga');
-        ps = setPState({ sinceLong: 0, longAt: rand(T.longPauseEvery) });
+      if (result === 'ok' && ps.sinceCooldown >= ps.cooldownAt) {
+        var cd = rand(T.cooldownDuration);
+        setStatus('cooldown', 'Cooldown de ' + fmtTime(cd) + ' después de ' + ps.sinceCooldown + ' acciones.');
+        await sleep(cd, 'Cooldown');
+        ps = setPState({ sinceCooldown: 0, cooldownAt: rand(T.cooldownEvery) });
+        logMsg('Cooldown terminado. Próximo cooldown en ' + ps.cooldownAt + ' acciones.');
         setStatus('running', '');
       } else if (result === 'ok') {
         await sleep(rand(T.writeDelay), 'Próxima acción');
@@ -1475,6 +1533,8 @@
 
   document.addEventListener('visibilitychange', onVisibilityChange);
 
+  var MODE_TEXT = { all: 'todos los non-mutuals', selected: 'solo los seleccionados', except: 'todos menos los seleccionados' };
+
   function startQueue(mode) {
     if (run.active) { logMsg('Ya hay un proceso activo.'); return; }
     var check = refreshPreflight();
@@ -1484,10 +1544,8 @@
     var targets = buildTargets(mode);
     if (!targets) { logMsg('Primero escaneá tu cuenta.'); return; }
     if (targets.length === 0) { logMsg('No hay cuentas para procesar con esa opción.'); return; }
-    var cap = capReason();
-    if (cap) { setStatus('stopped_cap', cap); return; }
     saveQueue({ mode: mode, items: targets, total: targets.length, createdAt: new Date().toISOString() });
-    logMsg('Cola creada: ' + targets.length + ' cuentas.');
+    logMsg('Cola creada: ' + targets.length + ' cuentas, modo ' + MODE_TEXT[mode] + '.');
     startProcess('queue', function () { return processQueue({ resumed: false }); });
   }
 
@@ -1659,6 +1717,7 @@
     idle: ['Inactivo', ''],
     running: ['Activo', 's-running'],
     long_pause: ['Pausado (pausa larga)', 's-pause'],
+    cooldown: ['Pausado (cooldown)', 's-pause'],
     paused_error: ['Pausado (error)', 's-pause'],
     stopped_warning: ['Detenido (advertencia)', 's-warn'],
     stopped_cap: ['Detenido (tope)', 's-warn'],
@@ -1711,9 +1770,7 @@
     ui.queueInfo = h('span', { 'class': 'muted' });
     ui.discardMsg = h('div', { 'class': 'muted', style: 'width:100%' });
 
-    var s = getSettings();
-    ui.inSession = h('input', { 'class': 'num', type: 'number', min: '1', value: String(s.perSession) });
-    ui.inDay = h('input', { 'class': 'num', type: 'number', min: '1', value: String(s.perDay) });
+    ui.capsInfo = h('div', { 'class': 'muted', style: 'margin-top:8px' });
 
     ui.log = h('pre');
     ui.copyMsg = h('span', { 'class': 'muted' });
@@ -1730,7 +1787,7 @@
         ui.pf,
         h('div', null, [h('em', { text: 'Sesión' }), ui.session]),
         h('div', null, [h('em', { text: 'Hoy' }), ui.daily]),
-        h('div', null, [h('em', { text: 'Pausa larga en' }), ui.nextPause]),
+        h('div', null, [h('em', { text: 'Cooldown en' }), ui.nextPause]),
         h('div', null, [h('em', { text: 'Espera' }), ui.wait]),
         ui.reason
       ]),
@@ -1754,11 +1811,7 @@
       h('div', { 'class': 'sec' }, [
         h('details', null, [
           h('summary', { text: 'Topes' }),
-          h('div', { 'class': 'row', style: 'margin-top:8px' }, [
-            h('span', { 'class': 'muted', text: 'Por sesión' }), ui.inSession,
-            h('span', { 'class': 'muted', text: 'Por día' }), ui.inDay,
-            h('button', { 'class': 'b', text: 'Guardar', on: { click: saveSettings } })
-          ])
+          ui.capsInfo
         ])
       ]),
       h('div', { 'class': 'loghd' }, [ui.btnCopy, ui.copyMsg]),
@@ -1769,16 +1822,6 @@
     document.body.appendChild(host);
     // Muestra las lineas guardadas, con las mas recientes abajo.
     renderLog();
-  }
-
-  function saveSettings() {
-    var ps = toPosInt(ui.inSession.value, C.limits.perSession);
-    var pd = toPosInt(ui.inDay.value, C.limits.perDay);
-    save(K.settings, { perSession: ps, perDay: pd });
-    ui.inSession.value = String(ps);
-    ui.inDay.value = String(pd);
-    logMsg('Topes guardados: ' + ps + ' por sesión, ' + pd + ' por día.');
-    render();
   }
 
   var rowIndex = {};
@@ -1859,10 +1902,12 @@
     ui.hiddenNote.textContent = run.active && pauseOnHidden() ? HIDDEN_MSG.notice : '';
     ui.hiddenNote.style.display = ui.hiddenNote.textContent ? '' : 'none';
 
-    var s = getSettings();
-    ui.session.textContent = getSessionCount() + ' / ' + s.perSession;
-    ui.daily.textContent = getDaily().count + ' / ' + s.perDay;
-    ui.nextPause.textContent = ps.longAt ? Math.max(0, ps.longAt - (ps.sinceLong || 0)) + ' acciones' : '-';
+    // Topes informativos: cuentan, no frenan la cola.
+    ui.session.textContent = String(getSessionCount());
+    ui.daily.textContent = String(getDaily().count);
+    ui.capsInfo.textContent = 'Sesión: ' + getSessionCount() + '. Hoy: ' + getDaily().count + '. Sin tope: la cola no se frena por cantidad. ' +
+      'Referencia anterior: ' + C.limits.perSession + ' por sesión y ' + C.limits.perDay + ' por día.';
+    ui.nextPause.textContent = ps.cooldownAt ? Math.max(0, ps.cooldownAt - (ps.sinceCooldown || 0)) + ' acciones' : '-';
     ui.wait.textContent = run.waitUntil ? run.waitLabel + ' ' + fmtTime(run.waitUntil - Date.now()) : '-';
 
     var scan = getScan();
@@ -1947,7 +1992,7 @@
   // Si la pestana se cerro con un proceso en curso, queda pausado con su propio motivo.
   // No usa paused_user: ese estado es solo del boton Detener.
   var initial = getPState();
-  if (initial.status === 'running' || initial.status === 'long_pause') {
+  if (initial.status === 'running' || initial.status === 'long_pause' || initial.status === 'cooldown') {
     var initScan = getScan();
     setPState({ status: 'paused_reload', reason: 'El proceso anterior se cortó al cerrar o recargar la pestaña. ' +
       (initScan && initScan.partial ? 'El escaneo quedó guardado como parcial: apretá Reanudar escaneo.' : 'La cola quedó guardada.') });

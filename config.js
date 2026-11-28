@@ -7,14 +7,14 @@
  * Tiempos en milisegundos salvo que el nombre diga otra cosa.
  */
 window.XMS_CONFIG = {
-  version: '1.0.8',
+  version: '1.1.0',
 
   // Ritmo y pausas
   timing: {
     writeDelay: { min: 35000, max: 85000 },      // entre dejar de seguir
     readDelay: { min: 1000, max: 5000 },         // entre lecturas del escaneo
-    longPauseEvery: { min: 8, max: 12 },         // cada cuantas acciones
-    longPauseDuration: { min: 300000, max: 900000 }, // 5 a 15 minutos
+    cooldownEvery: { min: 5, max: 10 },          // cada cuantas acciones ok
+    cooldownDuration: { min: 60000, max: 300000 }, // 1 a 5 minutos
     retryBase: 15000,                            // espera del primer reintento
     retryFactor: 2,                              // multiplicador por reintento
     maxRetries: 2,
@@ -29,7 +29,7 @@ window.XMS_CONFIG = {
     pauseOnHidden: true      // pausa el escaneo o la cola si la pestana de X queda oculta
   },
 
-  // Topes por defecto. Se pueden cambiar desde el panel.
+  // Referencia informativa. No frena la cola: desde 1.1.0 no hay tope por sesion ni por dia.
   limits: {
     perSession: 20,
     perDay: 100
@@ -62,10 +62,9 @@ window.XMS_CONFIG = {
     avatarImg: 'img[src*="profile_images"]',
     followingCountLink: 'a[href$="/following"]',
     linkByHref: 'a[href="{path}"]',
-    profileActions: '[data-testid="placementTracking"]',
-    unfollowButton: 'button[data-testid$="-unfollow"]',
-    followButton: 'button[data-testid$="-follow"]',
-    confirmUnfollow: '[data-testid="confirmationSheetConfirm"]',
+    button: 'button',
+    dialog: '[role="dialog"]',                  // dialogo de confirmacion de dejar de seguir
+    followButton: 'button[data-testid$="-follow"]', // sin uso desde 1.1.0. Seguir queda para la 1.3
     toast: '[data-testid="toast"]',
     alert: '[role="alert"]',
     sheetDialog: '[data-testid="sheetDialog"]',
@@ -86,6 +85,17 @@ window.XMS_CONFIG = {
   // Texto exacto del boton o enlace "Siguiendo" en cada fila de la lista de following.
   // Un avatar sin ese boton cerca no cuenta como cuenta de la lista. Depende del idioma.
   followingLabels: ['Siguiendo', 'Following'],
+
+  // Disparador de dejar de seguir en el perfil: boton dentro de main con texto de followingLabels
+  // y aria-label que empieza con uno de estos prefijos, seguido del handle. Solo el prefijo en
+  // espanol esta verificado. Se compara sin distinguir mayusculas.
+  unfollowAriaPrefixes: ['Dejar de seguir a @'],
+
+  // Texto exacto del boton de confirmacion dentro del dialogo.
+  confirmUnfollowLabels: ['Dejar de seguir', 'Unfollow'],
+
+  // Texto exacto del boton para cancelar el dialogo. Si no esta, se manda Esc.
+  cancelLabels: ['Cancelar', 'Cancel'],
 
   // Rutas de una sola palabra que nunca son un usuario. Se comparan sin distinguir mayusculas.
   reservedPaths: [
