@@ -2,15 +2,27 @@
 
 Herramienta para revisar y dejar de seguir, en X, las cuentas que no te siguen de vuelta. Corre desde tu propia sesión en x.com mediante un bookmarklet. No usa la API de X, tokens ni credenciales.
 
-Versión actual: 1.0.7. Cubre el Módulo 1, Mi cuenta.
+Versión actual: 1.0.8. Cubre el Módulo 1, Mi cuenta.
 
-Estado: la versión 1.0 quedó cerrada con la 1.0.6. La 1.0.7 es un parche. La lógica de dejar de seguir se revisa en la 1.1.
+Estado: la versión 1.0 quedó cerrada con la 1.0.6. La 1.0.7 y la 1.0.8 son parches. La lógica de dejar de seguir se revisa en la 1.1.
 
 ## Acceso
 
 Página principal: https://maximoambro.github.io/XManagmentStudio/
 
-La versión 1.0.7 tiene acceso abierto. Cualquiera puede instalar el bookmarklet desde esa página.
+La versión 1.0.8 tiene acceso abierto. Cualquiera puede instalar el bookmarklet desde esa página.
+
+### Cambios en 1.0.8
+
+Si tenías el marcador de la 1.0.7, borralo y arrastrá el nuevo. Si la pestaña tenía abierto el panel de la 1.0.7, el marcador nuevo lo reemplaza solo.
+
+- El escaneo se puede reanudar. Si se pausa (pestaña oculta o "Detener"), las cuentas leídas, el contador inicial, la pasada y la ronda quedan guardados en `xms.scan` como escaneo parcial. Esto reemplaza lo acordado en 1.0.6, cuando el escaneo pausado se descartaba.
+- Botón nuevo "Reanudar escaneo". Vuelve a leer el contador de Siguiendo. Si coincide con el inicial, sigue desde las cuentas ya leídas. Si cambió, no sigue solo: el panel te pregunta. "Escanear following" arranca de cero, y tocar "Reanudar escaneo" otra vez continúa con las cuentas ya leídas.
+- Durante el escaneo, el panel muestra "No seguidores hasta ahora: N (leídas X de Y)" y la lista se actualiza al final de cada ronda. Todo figura como provisional hasta que el escaneo termina. Si una marca "Te sigue" aparece tarde, el número baja y se muestra tal cual.
+- La pausa por pestaña oculta tiene su propio motivo en el log y en el estado: "Pausado (pestaña oculta)". Solo el botón "Detener" escribe "Detenido por el usuario". Una recarga con un proceso en curso queda como "Pausado (pestaña recargada)", y otra versión cargada en la misma pestaña, como "Pausado (otra versión cargada)".
+- "Reanudar cola" nunca inicia un escaneo. Un escaneo solo arranca con "Escanear following" o "Reanudar escaneo". El log registra qué botón fue y si el click vino del mouse, del teclado o de un click sintético.
+- La revisión de la hoja de confirmación abierta se hace solo al tocar "Reanudar cola", antes de la primera acción. En 1.0.7 se hacía antes de cada acción.
+- Un escaneo parcial deja bloqueadas las acciones y "Reanudar cola", igual que un escaneo sin verificar.
 
 ### Cambios en 1.0.7
 
@@ -128,7 +140,9 @@ y abrí `http://localhost:8000`.
 
 1. Entrá a x.com con tu sesión iniciada.
 2. Hacé clic en el marcador. Se abre un panel a la derecha con el chequeo de sesión. Si dice "Sesión detectada: @tuusuario.", podés seguir. Si muestra otro mensaje, resolvé lo que indica; los botones quedan bloqueados hasta entonces.
-3. Tocá "Escanear following". El script abre tu perfil para leer el contador "Siguiendo", recorre `/{usuario}/following` una vez con desplazamiento automático hasta el final y al terminar vuelve a tu perfil para leer el contador otra vez. No lee la lista de followers. Dejá la pestaña abierta y visible. El panel muestra "Leídas X de Y" mientras avanza. Si salís de la pestaña, el escaneo se pausa y se descarta: volvé y escaneá de nuevo.
+3. Tocá "Escanear following". El script abre tu perfil para leer el contador "Siguiendo", recorre `/{usuario}/following` una vez con desplazamiento automático hasta el final y al terminar vuelve a tu perfil para leer el contador otra vez. No lee la lista de followers. Dejá la pestaña abierta y visible. El panel muestra "No seguidores hasta ahora: N (leídas X de Y)" mientras avanza, y la lista se va completando al final de cada ronda. Todo es provisional hasta que el escaneo termina: una marca "Te sigue" que aparece tarde puede bajar el número.
+
+   Si salís de la pestaña o tocás "Detener", el escaneo se pausa y queda guardado como parcial. Para seguir, volvé a la pestaña y tocá "Reanudar escaneo". El script vuelve a leer el contador de Siguiendo: si es igual al del inicio, sigue desde las cuentas ya leídas; si cambió, te pregunta antes de seguir. "Escanear following" siempre arranca de cero.
 4. Al terminar, el panel muestra los non-mutuals: cuentas que seguís y que no tienen la marca "Te sigue". Debajo aparece si el escaneo quedó verificado o el motivo por el que no. Sin verificación, las acciones no se habilitan.
 5. Marcá cuentas con los checkboxes. Hay botones para seleccionar y deseleccionar todo, y un contador de seleccionadas.
 6. Elegí una acción:
@@ -144,7 +158,7 @@ Para cada cuenta, el script abre su perfil, confirma que muestra "@cuenta", veri
 
 ### Barra de estado
 
-- Estado: inactivo, activo, pausado (pausa larga, error, pestaña oculta o detenido por el usuario), detenido (advertencia o tope).
+- Estado: inactivo, activo, pausado (pausa larga, error, pestaña oculta, detenido por el usuario, pestaña recargada, otra versión cargada o esperando tu decisión), detenido (advertencia o tope).
 - Sesión: acciones hechas en esta pestaña sobre el tope por sesión.
 - Hoy: acciones del día sobre el tope diario. Se reinicia con la fecha local.
 - Pausa larga en: acciones que faltan para la próxima pausa larga.
@@ -152,8 +166,9 @@ Para cada cuenta, el script abre su perfil, confirma que muestra "@cuenta", veri
 
 ### Botones de control
 
-- Detener: pausa el proceso en curso. En una cola, la deja guardada y el estado pasa a "Pausado (detenido por el usuario)". En un escaneo, el escaneo se descarta sin guardar resultado parcial.
-- Reanudar cola: retoma la cola guardada desde la cuenta pendiente. Se habilita siempre que haya una cola guardada y ningún proceso activo, venga de "Detener", de la pestaña oculta, de un error o de una advertencia. Volver a la pestaña no reanuda nada por sí solo.
+- Detener: pausa el proceso en curso. Es el único botón que escribe "Detenido por el usuario". En una cola, la deja guardada y el estado pasa a "Pausado (detenido por el usuario)". En un escaneo, guarda el escaneo parcial para seguir con "Reanudar escaneo".
+- Reanudar escaneo: sigue un escaneo parcial. Se habilita con un escaneo parcial guardado, la sesión detectada y ningún proceso activo. Antes de seguir vuelve a leer el contador de Siguiendo. Si cambió desde la pausa, no sigue: el panel pregunta y el botón pasa a "Reanudar escaneo (continuar igual)". Tocarlo otra vez continúa con las cuentas ya leídas; "Escanear following" arranca de cero. Al terminar, la verificación es la misma que la de un escaneo sin pausas.
+- Reanudar cola: retoma la cola guardada desde la cuenta pendiente. Se habilita siempre que haya una cola guardada y ningún proceso activo, venga de "Detener", de la pestaña oculta, de un error o de una advertencia. Volver a la pestaña no reanuda nada por sí solo. Nunca inicia un escaneo.
 - Descartar cola: borra la cola pendiente. El primer toque pide confirmación en el panel ("Confirmar descarte"). El historial no se toca.
 
 ## Cómo funciona
@@ -193,7 +208,7 @@ Todo se guarda en el `localStorage` de x.com:
 | `xms.queue` | cola pendiente |
 | `xms.daily` | contador del día |
 | `xms.settings` | topes elegidos en el panel |
-| `xms.scan` | último escaneo |
+| `xms.scan` | último escaneo, o el escaneo parcial en curso o pausado |
 | `xms.state` | estado del proceso y contador de pausa larga |
 | `xms.errors` | errores registrados |
 | `xms.log` | últimas líneas del log del panel |
@@ -230,7 +245,7 @@ Cuando X cambia su interfaz, lo normal es que solo haya que tocar los selectores
 
 ## Limitaciones conocidas
 
-- El proceso no corre en segundo plano. Con la pestaña de X oculta, el navegador frena los temporizadores y X no dibuja las filas que no están a la vista, así que el script pausa el escaneo o la cola. El escaneo pausado se descarta. La cola se reanuda a mano con "Reanudar cola".
+- El proceso no corre en segundo plano. Con la pestaña de X oculta, el navegador frena los temporizadores y X no dibuja las filas que no están a la vista, así que el script pausa el escaneo o la cola. El escaneo se reanuda a mano con "Reanudar escaneo" y la cola con "Reanudar cola".
 - Si la ventana es muy angosta, X esconde el enlace al perfil y el chequeo de sesión falla. Agrandá la ventana.
 - Los `aria-label` dependen del idioma de la interfaz de X. Si usás un idioma distinto de español o inglés, agregá la etiqueta del enlace al perfil en `profileLabels`.
 - Depende del DOM de X. Si X cambia los selectores, el escaneo o la acción fallan hasta actualizar `config.js`.

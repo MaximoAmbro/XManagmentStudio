@@ -1,5 +1,5 @@
 /*
- * XManagmentStudio 1.0.7 - Modulo 1, Mi cuenta.
+ * XManagmentStudio 1.0.8 - Modulo 1, Mi cuenta.
  * Corre en x.com dentro de la sesion del usuario. Requiere window.XMS_CONFIG (config.js).
  * No usa la API de X ni credenciales. Lee y actua sobre el DOM.
  */
@@ -48,7 +48,15 @@
   function WarnError(reason) { this.name = 'WarnError'; this.message = reason; }
   WarnError.prototype = Object.create(Error.prototype);
 
-  function StopError() { this.name = 'StopError'; this.message = 'Detenido por el usuario'; }
+  // Parada pedida. kind 'user' es el boton Detener, el unico que dice "Detenido por el usuario".
+  // kind 'replaced' es otra version cargada en la misma pestana.
+  var STOP_TEXT = { user: 'Detenido por el usuario', replaced: 'Reemplazado por otra versión' };
+
+  function StopError(kind) {
+    this.name = 'StopError';
+    this.kind = kind === 'replaced' ? 'replaced' : 'user';
+    this.message = STOP_TEXT[this.kind];
+  }
   StopError.prototype = Object.create(Error.prototype);
 
   // La pestana de X quedo oculta durante un proceso. Pausa, no es error ni advertencia.
@@ -329,9 +337,10 @@
     return null;
   }
 
+  // run.pause guarda la primera causa de pausa: 'hidden', 'user' o 'replaced'.
   function guard() {
-    if (run.stopRequested) throw new StopError();
-    if (run.hiddenPause) throw new HiddenError();
+    if (run.pause === 'hidden') throw new HiddenError();
+    if (run.pause) throw new StopError(run.pause);
     var w = detectWarning();
     if (w) throw new WarnError(w);
   }
@@ -668,11 +677,16 @@
 
   // La unica pasada del escaneo, desde el inicio de la pagina hasta el final.
   // Devuelve { seen, incomplete }: incomplete es true si se agotaron los reintentos de red.
-  async function scanPass(pass, all, total, me) {
+  // Con resume (estado parcial) arranca con las cuentas ya leidas y sigue la numeracion de
+  // rondas. Mientras recorre cuentas ya leidas sin llegar al final, esas rondas no cuentan
+  // como rondas sin cuentas nuevas.
+  async function scanPass(pass, all, total, me, resume) {
     var tag = 'Pasada ' + pass;
-    var seen = {};
+    var seen = resume ? copyAccounts(resume.accounts) : {};
     var ignored = {};
     var skipKey = me.toLowerCase();
+    delete seen[skipKey];
+    mergeAccounts(all, seen, skipKey);
     // Devuelve cuantas cuentas lleva leidas esta pasada.
     var read = function () {
       readCells(seen, ignored);
@@ -680,8 +694,10 @@
       mergeAccounts(all, seen, skipKey);
       return Object.keys(seen).length;
     };
-    var progress = function () {
+    // Fin de cada ronda: se guarda el estado parcial y se repinta el contador y la lista.
+    var progress = function (r) {
       run.scanCount = Object.keys(all).length;
+      if (job) { job.round = r; savePartial(); }
       render();
     };
 
@@ -691,10 +707,17 @@
     var stall = 0;
     var extra = 0;
     var netTries = 0;
-    var lastSeen = 0;
+    var lastSeen = Object.keys(seen).length;
     var incomplete = false;
+    var startRound = resume ? (resume.round || 0) + 1 : 1;
+    var catchUp = lastSeen > 0;
+    if (catchUp) {
+      logMsg(tag + ': se reanuda en la ronda ' + startRound + ' con ' + lastSeen + ' cuentas ya leídas. ' +
+        'Se recorre la lista desde arriba hasta encontrar cuentas nuevas.');
+    }
     var reason = 'corte de seguridad (' + C.scan.maxRounds + ' rondas)';
-    for (var round = 1; round <= C.scan.maxRounds; round++) {
+    var round = startRound - 1;
+    for (round = startRound; round <= C.scan.maxRounds; round++) {
       // Error de red pendiente: se espera y se vuelve a leer la misma posicion.
       var netErr = takeScanNetError();
       if (netErr) {
@@ -714,10 +737,13 @@
       var added = nowSeen - lastSeen;
       lastSeen = nowSeen;
       netTries = 0;
-      progress();
-      if (added === 0) stall++; else stall = 0;
+      progress(round);
       var atBottom = isAtBottom();
-      if (added === 0) {
+      if (added > 0) catchUp = false;
+      // Al reanudar, recorrer cuentas ya leidas no es estar trabado, salvo al final de la pagina.
+      var counts = !(catchUp && !atBottom);
+      if (added === 0) { if (counts) stall++; } else stall = 0;
+      if (added === 0 && counts) {
         logMsg(tag + ', ronda ' + round + ' sin cuentas nuevas: leídas ' + nowSeen + ' de ' + fmtTotal(total) +
           ', al final: ' + (atBottom ? 'sí' : 'no') + '.');
       }
@@ -734,7 +760,7 @@
           if (net.flag && net.kind === 'network') { stall = 0; continue; }
           var got = read() - lastSeen;
           lastSeen += got;
-          progress();
+          progress(round);
           logMsg(tag + ', intento extra ' + extra + ' de ' + C.scan.endRetries + ': ' + got + ' cuentas nuevas en la pasada, leídas ' +
             lastSeen + ' de ' + fmtTotal(total) + '.');
           if (got > 0) stall = 0;
@@ -752,7 +778,7 @@
       await sleep(rand(T.readDelay), 'Lectura');
     }
     if (!incomplete) read();
-    progress();
+    progress(Math.min(round, C.scan.maxRounds));
 
     var n = Object.keys(seen).length;
     var ign = Object.keys(ignored).filter(function (k) { return !seen[k]; }).length;
@@ -765,8 +791,8 @@
     return { seen: seen, incomplete: incomplete };
   }
 
-  // Devuelve { found, incomplete }.
-  async function scanList(kind, me, total) {
+  // Devuelve { found, incomplete }. resume es el estado parcial, o null.
+  async function scanList(kind, me, total, resume) {
     var path = route(kind, me);
     var label = kind;
     navigate(path);
@@ -782,10 +808,14 @@
       throw e;
     }
 
+    // Copia del estado parcial antes de apuntar job.accounts al objeto nuevo.
+    resume = resume ? { accounts: copyAccounts(resume.accounts), round: resume.round } : null;
     var found = {};
+    // El estado parcial guarda las cuentas leidas en job.accounts, que es este mismo objeto.
+    if (job) job.accounts = found;
     run.scanLabel = label;
     // Una sola pasada. Las marcas "Te sigue" se leen en las filas a medida que pasan.
-    var p = await scanPass(1, found, total, me);
+    var p = await scanPass(1, found, total, me, resume);
     if (Object.keys(found).length === 0) logMsg(cellDiag(label));
     return { found: found, incomplete: p.incomplete };
   }
@@ -820,17 +850,166 @@
     }
   }
 
-  async function doScan() {
+  /* Estado parcial del escaneo ---------------------------------------- */
+
+  // Escaneo en curso. Se guarda en xms.scan como parcial al final de cada ronda,
+  // y queda guardado si el escaneo se pausa, se detiene o se corta.
+  // phase: 'list' mientras se lee la lista, 'end' cuando la pasada ya termino.
+  var job = null;
+
+  function copyAccounts(src) {
+    var out = {};
+    Object.keys(src || {}).forEach(function (k) {
+      var s = src[k];
+      out[k] = { handle: s.handle, name: s.name, followsYou: !!s.followsYou };
+    });
+    return out;
+  }
+
+  // Non-mutuals de un conjunto de cuentas, ordenados por handle.
+  function splitAccounts(accounts) {
+    var keys = Object.keys(accounts);
+    var mutuals = 0;
+    var nonMutuals = [];
+    keys.forEach(function (key) {
+      var f = accounts[key];
+      if (f.followsYou) { mutuals++; return; }
+      nonMutuals.push({ handle: f.handle, name: f.name });
+    });
+    nonMutuals.sort(function (a, b) { return a.handle.toLowerCase() < b.handle.toLowerCase() ? -1 : 1; });
+    return { read: keys.length, mutuals: mutuals, nonMutuals: nonMutuals };
+  }
+
+  function partialReason(read, total) {
+    return 'Escaneo parcial: leídas ' + read + ' de ' + fmtTotal(total) +
+      '. Apretá Reanudar escaneo para seguir o Escanear following para arrancar de cero.';
+  }
+
+  // Escribe el estado parcial en xms.scan. extra agrega campos (pausedReason, pendingCount).
+  function savePartial(extra) {
+    if (!job) return;
+    var acc = copyAccounts(job.accounts);
+    delete acc[job.me.toLowerCase()];
+    var sp = splitAccounts(acc);
+    var scan = {
+      me: job.me,
+      at: job.startedAt,
+      updatedAt: new Date().toISOString(),
+      partial: true,
+      phase: job.phase,
+      pass: job.pass,
+      round: job.round,
+      incomplete: !!job.incomplete,
+      accounts: acc,
+      followingCount: sp.read,
+      followersCount: null,
+      mutualsCount: sp.mutuals,
+      profileFollowingCount: job.profileCount,
+      profileFollowingCountEnd: null,
+      baseChanged: job.baseChanged || null,
+      nonMutuals: sp.nonMutuals,
+      verified: false,
+      verifyReason: partialReason(sp.read, job.profileCount)
+    };
+    if (extra) Object.keys(extra).forEach(function (k) { scan[k] = extra[k]; });
+    save(K.scan, scan);
+    scanCache = scan;
+    return scan;
+  }
+
+  function jobFromScan(scan) {
+    return {
+      me: scan.me,
+      startedAt: scan.at,
+      profileCount: scan.profileFollowingCount,
+      pass: scan.pass || 1,
+      round: scan.round || 0,
+      phase: scan.phase === 'end' ? 'end' : 'list',
+      incomplete: !!scan.incomplete,
+      baseChanged: scan.baseChanged || null,
+      accounts: copyAccounts(scan.accounts)
+    };
+  }
+
+  // Pausa o corte de un escaneo: el parcial queda guardado con el motivo.
+  function keepPartial(reason) {
+    if (!job) return null;
+    var scan = savePartial({ pausedReason: reason, pausedAt: new Date().toISOString() });
+    logMsg('Escaneo parcial guardado: ' + scan.followingCount + ' cuentas leídas de ' + fmtTotal(scan.profileFollowingCount) +
+      ', pasada ' + scan.pass + ', ronda ' + scan.round + '. Motivo: ' + reason + '.');
+    job = null;
+    return scan;
+  }
+
+  // resumeFrom es el escaneo parcial guardado, o null para arrancar de cero.
+  async function doScan(resumeFrom) {
     var me = run.me;
     if (!me) throw new Error(PF_MSG.me);
     // El contador se lee antes de escanear: da el total para el progreso y los intentos extra.
     run.scanLabel = 'contador';
-    logMsg('Leyendo el contador de Siguiendo de tu perfil.');
-    var profileCount = await tryFollowingCount(me);
+    if (!resumeFrom) {
+      var prev = getScan();
+      if (prev && prev.partial) {
+        logMsg('Se descarta el escaneo parcial anterior (' + prev.followingCount + ' cuentas leídas). Se arranca de cero.');
+      }
+      // El parcial vacio reemplaza al anterior desde el primer momento.
+      job = { me: me, startedAt: new Date().toISOString(), profileCount: null, pass: 1, round: 0, phase: 'list',
+        incomplete: false, baseChanged: null, accounts: {} };
+      savePartial();
+      logMsg('Leyendo el contador de Siguiendo de tu perfil.');
+      var firstCount = await tryFollowingCount(me);
+      job.profileCount = firstCount;
+      savePartial();
+      logMsg('Contador de Siguiendo: ' + fmtTotal(firstCount) + '. Escaneando following de @' + me + '.');
+    } else {
+      job = jobFromScan(resumeFrom);
+      run.scanCount = Object.keys(job.accounts).length;
+      run.scanTotal = job.profileCount;
+      logMsg('Releyendo el contador de Siguiendo para reanudar el escaneo.');
+      var nowCount = await tryFollowingCount(me);
+      var read0 = Object.keys(job.accounts).length;
+      if (read0 === 0 && job.round === 0 && job.phase === 'list') {
+        // Pausa antes de leer cuentas: no hay nada que mezclar, se toma el contador de ahora.
+        logMsg('Contador al reanudar: ' + fmtTotal(nowCount) + '. Todavía no había cuentas leídas, se toma este contador.');
+        job.profileCount = nowCount;
+      } else if (nowCount !== null && nowCount === job.profileCount) {
+        logMsg('Contador al reanudar: ' + nowCount + ', igual al inicial. Se sigue desde las ' + read0 + ' cuentas ya leídas.');
+      } else if (resumeFrom.pendingCount !== undefined && nowCount === resumeFrom.pendingCount) {
+        // Segundo toque de Reanudar escaneo con el mismo contador: el usuario eligio continuar.
+        job.baseChanged = { from: job.profileCount, to: nowCount };
+        logMsg('Elegiste continuar con las ' + read0 + ' cuentas ya leídas. El contador de referencia pasa de ' +
+          fmtTotal(job.profileCount) + ' a ' + fmtTotal(nowCount) + '.');
+        job.profileCount = nowCount;
+      } else {
+        // El contador cambio entre la pausa y la reanudacion: no se sigue sin preguntar.
+        var ask = 'El contador de Siguiendo cambió entre la pausa y la reanudación: ' + fmtTotal(job.profileCount) +
+          ' al empezar, ' + fmtTotal(nowCount) + ' ahora. No se sigue sin tu decisión. ' +
+          'Tocá Escanear following para arrancar de cero, o Reanudar escaneo otra vez para continuar con las ' +
+          read0 + ' cuentas ya leídas.';
+        savePartial({ pendingCount: nowCount, pausedReason: resumeFrom.pausedReason || '', pausedAt: resumeFrom.pausedAt || '' });
+        job = null;
+        setStatus('scan_check', ask);
+        return;
+      }
+    }
+    var profileCount = job.profileCount;
     run.scanTotal = profileCount;
-    logMsg('Contador de Siguiendo: ' + fmtTotal(profileCount) + '. Escaneando following de @' + me + '.');
+    savePartial();
 
-    var result = await withRetry('Escaneo following', function () { return scanList('following', me, profileCount); });
+    var result;
+    if (job.phase === 'list') {
+      // Cada intento, incluido un reintento por error, sigue desde las cuentas ya leidas.
+      result = await withRetry('Escaneo following', function () {
+        var hasData = Object.keys(job.accounts).length > 0 || job.round > 0;
+        return scanList('following', me, profileCount, hasData ? job : null);
+      });
+      job.incomplete = result.incomplete;
+      job.phase = 'end';
+      savePartial();
+    } else {
+      logMsg('La pasada ya había terminado antes de la pausa. Se sigue con el contador final.');
+      result = { found: job.accounts, incomplete: job.incomplete };
+    }
     var following = result.found;
     // La cuenta propia no cuenta como seguida.
     delete following[me.toLowerCase()];
@@ -876,11 +1055,13 @@
       profileFollowingCount: profileCount,
       profileFollowingCountEnd: endCount,
       nonMutuals: nonMutuals,
+      baseChanged: job.baseChanged || null,
       verified: reasons.length === 0,
       verifyReason: reasons.join(' ')
     };
     save(K.scan, scan);
     scanCache = scan;
+    job = null;
     selected = {};
     if (scan.verified) logMsg('Escaneo verificado. Non-mutuals: ' + nonMutuals.length + '.');
     else logMsg('Escaneo sin verificar. ' + scan.verifyReason);
@@ -1039,7 +1220,10 @@
     return null;
   }
 
-  async function processQueue() {
+  // opts.resumed: la cola arranco desde Reanudar cola. Solo en ese caso, y solo antes de
+  // la primera accion, se revisa si la hoja de confirmacion quedo abierta.
+  async function processQueue(opts) {
+    var checkSheet = !!(opts && opts.resumed);
     var ps = getPState();
     if (!ps.longAt) ps = setPState({ sinceLong: 0, longAt: rand(T.longPauseEvery) });
 
@@ -1063,9 +1247,11 @@
       try {
         // Si la pestana ya esta oculta o hubo Detener, se pausa antes de empezar la accion.
         guard();
-        // Hoja de confirmacion abierta de una accion anterior: no se toca nada.
+        // Al reanudar, hoja de confirmacion abierta de una accion anterior: no se toca nada.
         // Con los selectores actuales no hay forma verificable de saber de que cuenta es.
-        if (document.querySelector(SEL.confirmUnfollow)) {
+        var sheetOpen = checkSheet && !!document.querySelector(SEL.confirmUnfollow);
+        checkSheet = false;
+        if (sheetOpen) {
           var sheetMsg = 'La hoja de confirmación de X sigue abierta (' + SEL.confirmUnfollow + ') antes de procesar @' + handle +
             '. No se hace ningún click. Cerrala a mano y apretá Reanudar cola.';
           logError('Hoja de confirmación', sheetMsg);
@@ -1089,7 +1275,7 @@
         // Parada en medio de una accion (pestana oculta, Detener o advertencia sin
         // accion completada): queda interrumpida y se revisa al reanudar.
         if (isControlError(e) && inAction && !(e instanceof WarnError && e.completed)) {
-          var why = e instanceof HiddenError ? 'Pestaña oculta' : (e instanceof StopError ? 'Detenido por el usuario' : 'Advertencia');
+          var why = e instanceof HiddenError || e instanceof StopError ? e.message : 'Advertencia';
           addHistory(handle, 'unfollow', 'interrupted', why);
           q.interrupted = handle;
           saveQueue(q);
@@ -1157,8 +1343,7 @@
   var run = {
     active: false,
     kind: '',
-    stopRequested: false,
-    hiddenPause: false,
+    pause: null,          // primera causa de pausa: 'hidden', 'user' (Detener) o 'replaced'
     waitUntil: 0,
     waitLabel: '',
     scanCount: 0,
@@ -1175,7 +1360,45 @@
     render();
   }
 
+  // Como llego un click, para el log: mouse, teclado o sintetico (no lo hizo una persona).
+  function clickVia(ev) {
+    if (!ev) return 'sin evento';
+    if (ev.isTrusted === false) return 'click sintético';
+    return ev.detail === 0 ? 'teclado' : 'mouse';
+  }
+
+  // Unico camino para iniciar un escaneo. Solo lo llaman los botones
+  // "Escanear following" y "Reanudar escaneo".
+  var SCAN_ORIGINS = { 'Escanear following': true, 'Reanudar escaneo': true };
+  var scanToken = null;
+
+  function startScan(origin, ev) {
+    if (!SCAN_ORIGINS[origin]) { logMsg('Inicio de escaneo rechazado: origen no permitido (' + origin + ').'); return; }
+    if (run.active) { logMsg('Ya hay un proceso activo.'); return; }
+    var resumeFrom = null;
+    if (origin === 'Reanudar escaneo') {
+      var scan = getScan();
+      if (!scan || !scan.partial) { logMsg('No hay escaneo parcial para reanudar.'); render(); return; }
+      var check = refreshPreflight();
+      if (check.ok && scan.me.toLowerCase() !== check.handle.toLowerCase()) {
+        logMsg('No se puede reanudar: el escaneo parcial es de @' + scan.me + ' y la sesión es de @' + check.handle + '.');
+        return;
+      }
+      resumeFrom = scan;
+      logMsg('Botón Reanudar escaneo (' + clickVia(ev) + '). Escaneo parcial: ' + scan.followingCount + ' cuentas leídas de ' +
+        fmtTotal(scan.profileFollowingCount) + ', pasada ' + (scan.pass || 1) + ', ronda ' + (scan.round || 0) + '.');
+    } else {
+      logMsg('Botón Escanear following (' + clickVia(ev) + ').');
+    }
+    scanToken = origin;
+    startProcess('scan', function () { return doScan(resumeFrom); });
+  }
+
   async function startProcess(kind, fn) {
+    // Un escaneo solo arranca con el token que deja startScan.
+    var token = scanToken;
+    scanToken = null;
+    if (kind === 'scan' && !token) { logMsg('Inicio de escaneo rechazado: no vino de Escanear following ni de Reanudar escaneo.'); return; }
     if (run.active) { logMsg('Ya hay un proceso activo.'); return; }
     var check = refreshPreflight();
     if (!check.ok) { logMsg('No se puede iniciar: ' + check.message); render(); return; }
@@ -1184,8 +1407,7 @@
     if (!acquireLock()) { logMsg('Hay otro proceso activo en otra pestaña.'); return; }
     run.active = true;
     run.kind = kind;
-    run.stopRequested = false;
-    run.hiddenPause = false;
+    run.pause = null;
     clearNetFlag();
     net.watching = true;
     setStatus('running', '');
@@ -1193,26 +1415,32 @@
       await fn();
       if (getPState().status === 'running') setStatus('idle', kind === 'scan' ? 'Escaneo terminado.' : '');
     } catch (e) {
+      // Un escaneo que no termino deja su estado parcial guardado, con el motivo.
+      var kept = kind === 'scan' ? keepPartial(e.message || 'error') : null;
+      var partialTxt = kept ? ' Se guardó el escaneo parcial (' + kept.followingCount + ' cuentas leídas). Apretá Reanudar escaneo para seguir.' : '';
       if (e instanceof WarnError) {
-        setStatus('stopped_warning', 'Detenido por advertencia: ' + e.message + '. Revisá tu cuenta antes de reanudar.');
+        setStatus('stopped_warning', 'Detenido por advertencia: ' + e.message + '. Revisá tu cuenta antes de reanudar.' + partialTxt);
         logError(kind, e.message);
+      } else if (e instanceof StopError && e.kind === 'replaced') {
+        setStatus('paused_replaced', 'Pausado: se cargó otra versión en esta pestaña.' +
+          (kind === 'scan' ? partialTxt : ' La cola queda guardada.'));
       } else if (e instanceof StopError) {
-        // Detener pausa: la cola queda guardada y se reanuda con el boton.
+        // Detener pausa: la cola o el escaneo parcial quedan guardados y se reanudan con su boton.
         setStatus('paused_user', kind === 'scan'
-          ? 'Escaneo detenido por el usuario. No se guardó resultado parcial.'
-          : 'Pausado por el usuario (Detener). La cola queda guardada. Apretá Reanudar cola para seguir.');
+          ? 'Escaneo detenido por el usuario (Detener).' + partialTxt
+          : 'Detenido por el usuario (Detener). La cola queda guardada. Apretá Reanudar cola para seguir.');
       } else if (e instanceof HiddenError) {
-        // El escaneo se descarta sin guardar nada. La cola queda guardada para reanudar a mano.
-        setStatus('paused_hidden', kind === 'scan' ? HIDDEN_MSG.scan : HIDDEN_MSG.queue);
+        setStatus('paused_hidden', kind === 'scan' ? HIDDEN_MSG.scan + partialTxt : HIDDEN_MSG.queue);
       } else {
-        setStatus('paused_error', 'Error: ' + e.message);
+        setStatus('paused_error', 'Error: ' + e.message + partialTxt);
         logError(kind, e.message);
       }
     } finally {
+      job = null;
       net.watching = false;
       run.active = false;
       run.kind = '';
-      run.hiddenPause = false;
+      run.pause = null;
       run.waitUntil = 0;
       run.scanCount = 0;
       run.scanTotal = null;
@@ -1227,8 +1455,8 @@
   /* ------------------------------------------------------------------ */
 
   var HIDDEN_MSG = {
-    scan: 'Pausado: la pestaña de X quedó oculta. Volvé a la pestaña y escaneá de nuevo.',
-    queue: 'Pausado: la pestaña de X quedó oculta. Volvé a la pestaña y apretá Reanudar cola.',
+    scan: 'Pausado por pestaña oculta durante el escaneo.',
+    queue: 'Pausado por pestaña oculta. La cola queda guardada. Volvé a la pestaña y apretá Reanudar cola.',
     notice: 'Si salís de la pestaña de X, el proceso se pausa.'
   };
 
@@ -1237,11 +1465,12 @@
   function isHidden() { return pauseOnHidden() && document.visibilityState === 'hidden'; }
 
   // Al ocultarse la pestana se marca la pausa. La toma guard() antes de la siguiente
-  // lectura o accion. Volver a la pestana no reanuda nada: la cola se reanuda con el boton.
+  // lectura o accion. Volver a la pestana no reanuda nada: se reanuda con el boton.
   function onVisibilityChange() {
-    if (!isHidden() || !run.active || run.hiddenPause) return;
-    run.hiddenPause = true;
-    logMsg('La pestaña de X quedó oculta durante ' + (run.kind === 'scan' ? 'el escaneo' : 'la cola de acciones') + '. Se pausa el proceso.');
+    if (!isHidden() || !run.active || run.pause) return;
+    run.pause = 'hidden';
+    logMsg('La pestaña de X quedó oculta durante ' + (run.kind === 'scan' ? 'el escaneo' : 'la cola de acciones') +
+      '. Se pausa el proceso. Motivo: pestaña oculta.');
   }
 
   document.addEventListener('visibilitychange', onVisibilityChange);
@@ -1259,22 +1488,23 @@
     if (cap) { setStatus('stopped_cap', cap); return; }
     saveQueue({ mode: mode, items: targets, total: targets.length, createdAt: new Date().toISOString() });
     logMsg('Cola creada: ' + targets.length + ' cuentas.');
-    startProcess('queue', processQueue);
+    startProcess('queue', function () { return processQueue({ resumed: false }); });
   }
 
   // Reanuda desde cualquier pausa. Limpia los estados residuales antes de arrancar.
-  function resumeQueue() {
+  // Nunca inicia un escaneo: solo arranca processQueue.
+  function resumeQueue(ev) {
     if (run.active) { logMsg('No se puede reanudar: hay un proceso activo.'); return; }
-    run.hiddenPause = false;
-    run.stopRequested = false;
+    run.pause = null;
     clearNetFlag();
     cancelDiscard();
+    logMsg('Botón Reanudar cola (' + clickVia(ev) + ').');
     var vr = verifyReason(getScan());
     if (vr) { logMsg('No se puede reanudar: ' + vr); render(); return; }
     var q = reconcileQueue();
     if (!q) { logMsg('No hay cola pendiente.'); render(); return; }
     logMsg('Reanudando la cola: ' + q.items.length + ' cuentas pendientes' + (q.interrupted ? ', con @' + q.interrupted + ' interrumpida' : '') + '.');
-    startProcess('queue', processQueue);
+    startProcess('queue', function () { return processQueue({ resumed: true }); });
   }
 
   // Descartar pide confirmacion en el panel: el primer toque arma, el segundo borra.
@@ -1304,8 +1534,19 @@
     setStatus('idle', 'Cola descartada.');
   }
 
-  function stopProcess() {
-    if (run.active) run.stopRequested = true;
+  // Detener: el unico camino que escribe "Detenido por el usuario".
+  // Si ya habia otra causa de pausa (pestana oculta), se conserva la primera.
+  function stopProcess(ev) {
+    if (!run.active) return;
+    logMsg('Botón Detener (' + clickVia(ev) + ').');
+    if (!run.pause) run.pause = 'user';
+  }
+
+  // Otra version cargada en la misma pestana detiene esta instancia con su propio motivo.
+  function stopReplaced() {
+    if (!run.active) return;
+    logMsg('Se cargó otra versión en esta pestaña. Se pausa el proceso. Motivo: reemplazo de versión.');
+    if (!run.pause) run.pause = 'replaced';
   }
 
   /* ------------------------------------------------------------------ */
@@ -1423,7 +1664,10 @@
     stopped_cap: ['Detenido (tope)', 's-warn'],
     stopped_user: ['Detenido (usuario)', 's-pause'],
     paused_hidden: ['Pausado (pestaña oculta)', 's-pause'],
-    paused_user: ['Pausado (detenido por el usuario)', 's-pause']
+    paused_user: ['Pausado (detenido por el usuario)', 's-pause'],
+    paused_reload: ['Pausado (pestaña recargada)', 's-pause'],
+    paused_replaced: ['Pausado (otra versión cargada)', 's-pause'],
+    scan_check: ['Pausado (esperando tu decisión)', 's-pause']
   };
 
   function fmtTime(ms) {
@@ -1449,17 +1693,20 @@
 
     ui.scanInfo = h('div', { 'class': 'muted' });
     ui.verify = h('div');
-    ui.btnScan = h('button', { 'class': 'b', text: 'Escanear following', on: { click: function () { startProcess('scan', doScan); } } });
+    ui.btnScan = h('button', { 'class': 'b', text: 'Escanear following', on: { click: function (ev) { startScan('Escanear following', ev); } } });
+    ui.btnResumeScan = h('button', { 'class': 'b', text: 'Reanudar escaneo', on: { click: function (ev) { startScan('Reanudar escaneo', ev); } } });
+    ui.scanAsk = h('div', { 'class': 's-pause' });
 
     ui.counter = h('span', { 'class': 'muted' });
+    ui.listNote = h('div', { 'class': 'muted', style: 'padding:4px 12px' });
     ui.list = h('div', { 'class': 'list' });
 
     ui.btnAll = h('button', { 'class': 'b w', text: 'Dejar de seguir a todos los non-mutuals', on: { click: function () { startQueue('all'); } } });
     ui.btnSel = h('button', { 'class': 'b w', text: 'Dejar de seguir a los seleccionados', on: { click: function () { startQueue('selected'); } } });
     ui.btnExc = h('button', { 'class': 'b w', text: 'Dejar de seguir a todos menos los seleccionados', on: { click: function () { startQueue('except'); } } });
 
-    ui.btnStop = h('button', { 'class': 'b stop', text: 'Detener', on: { click: stopProcess } });
-    ui.btnResume = h('button', { 'class': 'b', text: 'Reanudar cola', on: { click: resumeQueue } });
+    ui.btnStop = h('button', { 'class': 'b stop', text: 'Detener', on: { click: function (ev) { stopProcess(ev); } } });
+    ui.btnResume = h('button', { 'class': 'b', text: 'Reanudar cola', on: { click: function (ev) { resumeQueue(ev); } } });
     ui.btnDiscard = h('button', { 'class': 'b', text: 'Descartar cola', on: { click: discardQueue } });
     ui.queueInfo = h('span', { 'class': 'muted' });
     ui.discardMsg = h('div', { 'class': 'muted', style: 'width:100%' });
@@ -1488,9 +1735,10 @@
         ui.reason
       ]),
       h('div', { 'class': 'sec' }, [
-        h('div', { 'class': 'row' }, [ui.btnScan]),
+        h('div', { 'class': 'row' }, [ui.btnScan, ui.btnResumeScan]),
         h('div', { style: 'margin-top:6px' }, [ui.scanInfo]),
-        h('div', { style: 'margin-top:4px' }, [ui.verify])
+        h('div', { style: 'margin-top:4px' }, [ui.verify]),
+        h('div', { style: 'margin-top:4px' }, [ui.scanAsk])
       ]),
       h('div', { 'class': 'sec row', style: 'justify-content:space-between' }, [
         h('div', { 'class': 'row' }, [
@@ -1499,6 +1747,7 @@
         ]),
         ui.counter
       ]),
+      ui.listNote,
       ui.list,
       h('div', { 'class': 'sec' }, [ui.btnAll, ui.btnSel, ui.btnExc]),
       h('div', { 'class': 'sec row' }, [ui.btnStop, ui.btnResume, ui.btnDiscard, ui.queueInfo, ui.discardMsg]),
@@ -1543,7 +1792,7 @@
       return;
     }
     if (scan.nonMutuals.length === 0) {
-      ui.list.appendChild(h('div', { 'class': 'empty', text: 'No hay non-mutuals.' }));
+      ui.list.appendChild(h('div', { 'class': 'empty', text: scan.partial ? 'Todavía no hay non-mutuals entre las cuentas leídas.' : 'No hay non-mutuals.' }));
       return;
     }
     var done = doneSet();
@@ -1617,10 +1866,15 @@
     ui.wait.textContent = run.waitUntil ? run.waitLabel + ' ' + fmtTime(run.waitUntil - Date.now()) : '-';
 
     var scan = getScan();
-    if (run.active && run.kind === 'scan') {
-      ui.scanInfo.textContent = run.scanLabel === 'contador'
-        ? 'Leyendo el contador de Siguiendo.'
-        : 'Leídas ' + run.scanCount + ' de ' + fmtTotal(run.scanTotal) + '.';
+    var scanning = run.active && run.kind === 'scan';
+    var partial = !!(scan && scan.partial);
+    if (scanning) {
+      var counting = run.scanLabel === 'contador';
+      ui.scanInfo.textContent = partial && (!counting || scan.followingCount > 0)
+        ? (counting ? 'Leyendo el contador de Siguiendo. ' : '') + liveText(scan) + ' ' + PROVISIONAL
+        : 'Leyendo el contador de Siguiendo.';
+    } else if (partial) {
+      ui.scanInfo.textContent = '@' + scan.me + '. Escaneo parcial. ' + liveText(scan) + ' ' + PROVISIONAL;
     } else if (scan) {
       ui.scanInfo.textContent = '@' + scan.me + '. Following ' + scan.followingCount +
         (typeof scan.mutualsCount === 'number' ? ', te siguen ' + scan.mutualsCount : '') +
@@ -1629,16 +1883,28 @@
       ui.scanInfo.textContent = 'Todavía no escaneaste tu cuenta.';
     }
     var vr = scan ? verifyReason(scan) : '';
-    if (!scan || (run.active && run.kind === 'scan')) {
+    if (!scan || scanning) {
       ui.verify.textContent = '';
     } else if (vr) {
       ui.verify.textContent = 'Sin verificar. ' + vr;
       ui.verify.className = 's-warn';
     } else {
-      ui.verify.textContent = 'Verificado: ' + scan.followingCount + ' cuentas leídas, igual que el contador de tu perfil.';
+      ui.verify.textContent = 'Verificado: ' + scan.followingCount + ' cuentas leídas, igual que el contador de tu perfil.' +
+        (scan.baseChanged ? ' Continuado tras un cambio de contador de ' + fmtTotal(scan.baseChanged.from) + ' a ' +
+          fmtTotal(scan.baseChanged.to) + '.' : '');
       ui.verify.className = 'muted';
     }
-    var scanAt = scan ? scan.at : null;
+    var asking = partial && !scanning && scan.pendingCount !== undefined;
+    ui.scanAsk.textContent = asking ? 'El contador cambió de ' + fmtTotal(scan.profileFollowingCount) + ' a ' + fmtTotal(scan.pendingCount) +
+      ' desde la pausa. Elegí: Escanear following arranca de cero, Reanudar escaneo sigue con las ' + scan.followingCount +
+      ' cuentas ya leídas.' : '';
+    ui.scanAsk.style.display = asking ? '' : 'none';
+    ui.btnResumeScan.textContent = asking ? 'Reanudar escaneo (continuar igual)' : 'Reanudar escaneo';
+    ui.listNote.textContent = partial ? 'Lista provisional: el escaneo no terminó. Puede cambiar si aparece una marca "' +
+      followsYouLabels[0] + '" tardía.' : '';
+    ui.listNote.style.display = partial ? '' : 'none';
+    // La lista se repinta cuando cambia el escaneo guardado: al final de cada ronda mientras es parcial.
+    var scanAt = scan ? (scan.updatedAt || scan.at) : null;
     if (scanAt !== lastScanAt) {
       lastScanAt = scanAt;
       renderList();
@@ -1652,6 +1918,7 @@
     var blocked = !(pf && pf.ok);
     var unverified = !scan || !!vr;
     ui.btnScan.disabled = busy || blocked;
+    ui.btnResumeScan.disabled = busy || blocked || !partial;
     ui.btnAll.disabled = busy || blocked || unverified;
     ui.btnSel.disabled = busy || blocked || unverified;
     ui.btnExc.disabled = busy || blocked || unverified;
@@ -1662,6 +1929,14 @@
     ui.btnDiscard.disabled = busy || !(q && q.items.length);
   }
 
+  var PROVISIONAL = 'Provisional: el escaneo no terminó.';
+
+  // Contador en vivo del escaneo, desde el estado parcial guardado.
+  function liveText(scan) {
+    return 'No seguidores hasta ahora: ' + scan.nonMutuals.length + ' (leídas ' + scan.followingCount + ' de ' +
+      fmtTotal(scan.profileFollowingCount) + ').';
+  }
+
   function show() { if (ui.host) ui.host.style.display = ''; render(); }
   function hide() { if (ui.host) ui.host.style.display = 'none'; }
 
@@ -1669,10 +1944,13 @@
   /* Arranque                                                            */
   /* ------------------------------------------------------------------ */
 
-  // Si la pestana se cerro con un proceso en curso, el estado queda como detenido.
+  // Si la pestana se cerro con un proceso en curso, queda pausado con su propio motivo.
+  // No usa paused_user: ese estado es solo del boton Detener.
   var initial = getPState();
   if (initial.status === 'running' || initial.status === 'long_pause') {
-    setPState({ status: 'paused_user', reason: 'El proceso anterior se cortó al cerrar o recargar la pestaña. La cola quedó guardada.' });
+    var initScan = getScan();
+    setPState({ status: 'paused_reload', reason: 'El proceso anterior se cortó al cerrar o recargar la pestaña. ' +
+      (initScan && initScan.partial ? 'El escaneo quedó guardado como parcial: apretá Reanudar escaneo.' : 'La cola quedó guardada.') });
   }
   reconcileQueue();
 
@@ -1684,5 +1962,5 @@
   render();
   timers.render = setInterval(function () { if (ui.host && ui.host.style.display !== 'none') render(); }, 1000);
 
-  window.__XMS__ = { show: show, hide: hide, stop: stopProcess, version: C.version, timers: timers };
+  window.__XMS__ = { show: show, hide: hide, stop: stopReplaced, version: C.version, timers: timers };
 })();
