@@ -1,5 +1,5 @@
 /*
- * XManagmentStudio 1.1.1 - Modulo 1, Mi cuenta.
+ * XManagmentStudio 1.1.2 - Modulo 1, Mi cuenta.
  * Corre en x.com dentro de la sesion del usuario. Requiere window.XMS_CONFIG (config.js).
  * No usa la API de X ni credenciales. Lee y actua sobre el DOM.
  */
@@ -1592,16 +1592,53 @@
 
   var MODE_TEXT = { all: 'todos los non-mutuals', selected: 'solo los seleccionados', except: 'todos menos los seleccionados' };
 
+  // Crear una cola con otra pendiente pide confirmacion, con el mismo esquema que Descartar:
+  // el primer toque arma (8 s) y el segundo toque del mismo boton borra la anterior y crea la nueva.
+  var replaceArmed = null;
+  var replaceMode = null;
+  var START_TEXT = {
+    all: 'Dejar de seguir a todos los non-mutuals',
+    selected: 'Dejar de seguir a los seleccionados',
+    except: 'Dejar de seguir a todos menos los seleccionados'
+  };
+  var START_BTN = { all: 'btnAll', selected: 'btnSel', except: 'btnExc' };
+
+  function cancelReplace() {
+    if (replaceArmed) clearTimeout(replaceArmed);
+    replaceArmed = null;
+    replaceMode = null;
+    Object.keys(START_BTN).forEach(function (m) { if (ui[START_BTN[m]]) ui[START_BTN[m]].textContent = START_TEXT[m]; });
+    if (ui.replaceMsg) ui.replaceMsg.textContent = '';
+  }
+
   function startQueue(mode) {
-    if (run.active) { logMsg('Ya hay un proceso activo.'); return; }
+    if (run.active) { cancelReplace(); logMsg('Ya hay un proceso activo.'); return; }
+    var confirmed = !!replaceArmed && replaceMode === mode;
+    cancelReplace();
     var check = refreshPreflight();
     if (!check.ok) { logMsg('No se puede iniciar: ' + check.message); render(); return; }
-    var vr = verifyReason(getScan());
+    var scan = getScan();
+    var vr = verifyReason(scan);
     if (vr) { logMsg('No se puede iniciar: ' + vr); render(); return; }
     var targets = buildTargets(mode);
     if (!targets) { logMsg('Primero escaneá tu cuenta.'); return; }
     if (targets.length === 0) { logMsg('No hay cuentas para procesar con esa opción.'); return; }
-    saveQueue({ mode: mode, items: targets, total: targets.length, createdAt: new Date().toISOString() });
+    var prev = reconcileQueue();
+    if (prev && !confirmed) {
+      cancelDiscard();
+      replaceMode = mode;
+      ui[START_BTN[mode]].textContent = 'Confirmar';
+      ui.replaceMsg.textContent = 'Hay una cola pendiente de ' + prev.items.length + ' cuentas (modo ' +
+        (MODE_TEXT[prev.mode] || prev.mode) + '). Crear una nueva la borra. Tocá Confirmar para continuar.';
+      replaceArmed = setTimeout(cancelReplace, 8000);
+      return;
+    }
+    if (prev) saveQueue(null, 'reemplazada por una nueva (' + prev.items.length + ' cuentas pendientes)');
+    saveQueue({
+      mode: mode, items: targets, total: targets.length, createdAt: new Date().toISOString(),
+      // Referencia del escaneo de origen: Reanudar cola valida contra esto, no contra xms.scan.
+      source: { me: scan.me, at: scan.at, nonMutuals: scan.nonMutuals.length }
+    });
     setPState({ unverifiedRun: 0 });
     logMsg('Cola creada: ' + targets.length + ' cuentas, modo ' + MODE_TEXT[mode] + '.');
     startProcess('queue', function () { return processQueue({ resumed: false }); });
@@ -1614,9 +1651,22 @@
     run.pause = null;
     clearNetFlag();
     cancelDiscard();
+    cancelReplace();
     logMsg('Botón Reanudar cola (' + clickVia(ev) + ').');
-    var vr = verifyReason(getScan());
-    if (vr) { logMsg('No se puede reanudar: ' + vr); render(); return; }
+    var raw = getQueue();
+    if (raw && raw.source) {
+      // La cola valida contra su escaneo de origen: un escaneo parcial guardado despues no la bloquea.
+      var check = refreshPreflight();
+      if (!check.ok) { logMsg('No se puede reanudar: ' + check.message); render(); return; }
+      if (String(raw.source.me).toLowerCase() !== check.handle.toLowerCase()) {
+        logMsg('No se puede reanudar: la cola salió del escaneo de @' + raw.source.me + ' y la sesión es de @' + check.handle + '.');
+        render(); return;
+      }
+    } else if (raw) {
+      // Cola sin referencia (versiones anteriores): criterio de la 1.1.1.
+      var vr = verifyReason(getScan());
+      if (vr) { logMsg('No se puede reanudar: ' + vr); render(); return; }
+    }
     var q = reconcileQueue();
     if (!q) { logMsg('No hay cola pendiente.'); render(); return; }
     logMsg('Reanudando la cola: ' + q.items.length + ' cuentas pendientes' + (q.interrupted ? ', con @' + q.interrupted + ' interrumpida' : '') + '.');
@@ -1637,6 +1687,7 @@
     if (run.active) return;
     var q = getQueue();
     if (!q || !q.items || !q.items.length) { cancelDiscard(); return; }
+    cancelReplace();
     if (!discardArmed) {
       ui.btnDiscard.textContent = 'Confirmar descarte';
       ui.discardMsg.textContent = 'Se borran ' + q.items.length + ' cuentas pendientes. Tocá "Confirmar descarte" para seguir.';
@@ -1819,9 +1870,10 @@
     ui.listNote = h('div', { 'class': 'muted', style: 'padding:4px 12px' });
     ui.list = h('div', { 'class': 'list' });
 
-    ui.btnAll = h('button', { 'class': 'b w', text: 'Dejar de seguir a todos los non-mutuals', on: { click: function () { startQueue('all'); } } });
-    ui.btnSel = h('button', { 'class': 'b w', text: 'Dejar de seguir a los seleccionados', on: { click: function () { startQueue('selected'); } } });
-    ui.btnExc = h('button', { 'class': 'b w', text: 'Dejar de seguir a todos menos los seleccionados', on: { click: function () { startQueue('except'); } } });
+    ui.btnAll = h('button', { 'class': 'b w', text: START_TEXT.all, on: { click: function () { startQueue('all'); } } });
+    ui.btnSel = h('button', { 'class': 'b w', text: START_TEXT.selected, on: { click: function () { startQueue('selected'); } } });
+    ui.btnExc = h('button', { 'class': 'b w', text: START_TEXT.except, on: { click: function () { startQueue('except'); } } });
+    ui.replaceMsg = h('div', { 'class': 'muted', style: 'width:100%' });
 
     ui.btnStop = h('button', { 'class': 'b stop', text: 'Detener', on: { click: function (ev) { stopProcess(ev); } } });
     ui.btnResume = h('button', { 'class': 'b', text: 'Reanudar cola', on: { click: function (ev) { resumeQueue(ev); } } });
@@ -1865,7 +1917,7 @@
       ]),
       ui.listNote,
       ui.list,
-      h('div', { 'class': 'sec' }, [ui.btnAll, ui.btnSel, ui.btnExc]),
+      h('div', { 'class': 'sec' }, [ui.btnAll, ui.btnSel, ui.btnExc, ui.replaceMsg]),
       h('div', { 'class': 'sec row' }, [ui.btnStop, ui.btnResume, ui.btnDiscard, ui.queueInfo, ui.discardMsg]),
       h('div', { 'class': 'sec' }, [
         h('details', null, [

@@ -7,11 +7,11 @@
  * Tiempos en milisegundos salvo que el nombre diga otra cosa.
  */
 window.XMS_CONFIG = {
-  version: '1.1.1',
+  version: '1.1.2',
 
   // Ritmo y pausas
   timing: {
-    writeDelay: { min: 35000, max: 85000 },      // entre dejar de seguir
+    writeDelay: { min: 10000, max: 50000 },      // entre dejar de seguir
     readDelay: { min: 1000, max: 5000 },         // entre lecturas del escaneo
     cooldownEvery: { min: 5, max: 10 },          // cada cuantas acciones ok
     cooldownDuration: { min: 60000, max: 300000 }, // 1 a 5 minutos

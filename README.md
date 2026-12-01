@@ -2,15 +2,23 @@
 
 Herramienta para revisar y dejar de seguir, en X, las cuentas que no te siguen de vuelta. Corre desde tu propia sesión en x.com mediante un bookmarklet. No usa la API de X, tokens ni credenciales.
 
-Versión actual: 1.1.1. Cubre el Módulo 1, Mi cuenta.
+Versión actual: 1.1.2. Cubre el Módulo 1, Mi cuenta.
 
-Estado: la 1.1.0 fue la primera versión con la lógica de dejar de seguir funcionando de punta a punta, y la 1.1.1 es un parche sobre ella. La prueba real de la 1.1.0 se hace con la 1.1.1 instalada. La versión 1.0 quedó cerrada con la 1.0.6, y la 1.0.7 y la 1.0.8 fueron parches.
+Estado: la 1.1.0 fue la primera versión con la lógica de dejar de seguir funcionando de punta a punta, y la 1.1.1 y la 1.1.2 son parches sobre ella. La prueba real de la 1.1.0 se hace con la 1.1.2 instalada. La versión 1.0 quedó cerrada con la 1.0.6, y la 1.0.7 y la 1.0.8 fueron parches.
 
 ## Acceso
 
 Página principal: https://maximoambro.github.io/XManagmentStudio/
 
-La versión 1.1.1 tiene acceso abierto. Cualquiera puede instalar el bookmarklet desde esa página.
+La versión 1.1.2 tiene acceso abierto. Cualquiera puede instalar el bookmarklet desde esa página.
+
+### Cambios en 1.1.2
+
+Parche sobre la 1.1.1. Si tenías el marcador de la 1.1.1, borralo y arrastrá el nuevo.
+
+- **Crear una cola con otra pendiente pide confirmación.** Si hay una cola guardada con cuentas pendientes, el botón de la acción no la reemplaza al primer toque. El panel muestra "Hay una cola pendiente de N cuentas (modo X). Crear una nueva la borra. Tocá Confirmar para continuar." y el botón pasa a "Confirmar". Un segundo toque del mismo botón dentro de 8 segundos borra la cola anterior, con la línea "Cola borrada: reemplazada por una nueva (N cuentas pendientes)." en el log, y crea la nueva. Sin ese toque, la confirmación vence y la cola anterior queda igual. Es el mismo esquema que "Descartar cola".
+- **"Reanudar cola" ya no se bloquea por un escaneo parcial guardado.** Cada cola nueva guarda la referencia del escaneo del que salió (cuenta, fecha y cantidad de non-mutuals). Al reanudar, el script valida que la sesión sea de esa misma cuenta, sin mirar el escaneo guardado después. Una cola creada con una versión anterior no tiene referencia y sigue con el criterio de la 1.1.1 (pide un escaneo verificado). "Escanear following" y "Reanudar escaneo" no cambian.
+- **Espera entre acciones de 10 a 50 segundos.** Antes era de 35 a 85. El cooldown de 1 a 5 minutos cada 5 a 10 acciones no cambia, y la espera base sigue corriendo también después de cada cooldown.
 
 ### Cambios en 1.1.1
 
@@ -133,7 +141,7 @@ Si tenías el marcador de la 1.0.1, borralo y arrastrá el nuevo. Si la pestaña
 
 ## Advertencia de riesgo
 
-Usar automatizaciones puede contravenir las reglas de X y provocar restricciones o el cierre de la cuenta. Desde la 1.1.0 no hay tope diario ni por sesión: el script deja de seguir a toda la cola, con una espera de 35 a 85 segundos entre acciones y un cooldown de 1 a 5 minutos cada 5 a 10 acciones. Esos valores reducen el riesgo, pero no lo eliminan, y el riesgo para tu cuenta lo asumís vos. Si X muestra una advertencia, el proceso se detiene. Antes de reanudar, revisá tu cuenta y esperá.
+Usar automatizaciones puede contravenir las reglas de X y provocar restricciones o el cierre de la cuenta. Desde la 1.1.0 no hay tope diario ni por sesión: el script deja de seguir a toda la cola, con una espera de 10 a 50 segundos entre acciones y un cooldown de 1 a 5 minutos cada 5 a 10 acciones. Esos valores reducen el riesgo, pero no lo eliminan, y el riesgo para tu cuenta lo asumís vos. Si X muestra una advertencia, el proceso se detiene. Antes de reanudar, revisá tu cuenta y esperá.
 
 Usalo bajo tu responsabilidad.
 
@@ -179,9 +187,9 @@ y abrí `http://localhost:8000`.
    - Dejar de seguir a los seleccionados.
    - Dejar de seguir a todos menos los seleccionados.
 
-El botón de la acción es la única confirmación. Al tocarlo, se arma la cola y arranca. Dejá la pestaña de X visible mientras corre. Si salís, la cola se pausa y queda guardada. Para seguir, volvé a la pestaña y apretá "Reanudar cola".
+El botón de la acción es la única confirmación. Al tocarlo, se arma la cola y arranca. Si ya hay una cola con cuentas pendientes, el primer toque pide confirmación en el panel y el botón pasa a "Confirmar": el segundo toque, dentro de 8 segundos, borra la cola anterior y crea la nueva. Dejá la pestaña de X visible mientras corre. Si salís, la cola se pausa y queda guardada. Para seguir, volvé a la pestaña y apretá "Reanudar cola".
 
-Cualquier parada pausa la cola y la deja guardada: "Detener", la pestaña oculta, un error o una advertencia. La cola solo se borra con "Descartar cola" o cuando no le quedan cuentas.
+Cualquier parada pausa la cola y la deja guardada: "Detener", la pestaña oculta, un error o una advertencia. La cola solo se borra con "Descartar cola", al confirmar una cola nueva o cuando no le quedan cuentas.
 
 Para cada cuenta, el script abre su perfil y confirma que muestra "@cuenta". Si aparece la marca "Te sigue", la registra como `mutual` y no toca nada. Si no, busca el botón "Siguiendo" cuyo `aria-label` dice "Dejar de seguir a @cuenta", lo toca y confirma en el diálogo con "Dejar de seguir". Si el botón nombra a otra cuenta, no hace click y registra el error. Si el perfil no muestra el botón, la cuenta se salta como `unverified`. Después de 3 cuentas seguidas en esa situación, la cola se pausa con el estado "Pausado (sin botón de dejar de seguir)".
 
@@ -199,7 +207,7 @@ Cada 5 a 10 acciones `ok` hay un cooldown de 1 a 5 minutos, con su línea en el 
 
 - Detener: pausa el proceso en curso. Es el único botón que escribe "Detenido por el usuario". En una cola, la deja guardada y el estado pasa a "Pausado (detenido por el usuario)". En un escaneo, guarda el escaneo parcial para seguir con "Reanudar escaneo".
 - Reanudar escaneo: sigue un escaneo parcial. Se habilita con un escaneo parcial guardado, la sesión detectada y ningún proceso activo. Antes de seguir vuelve a leer el contador de Siguiendo. Si cambió desde la pausa, no sigue: el panel pregunta y el botón pasa a "Reanudar escaneo (continuar igual)". Tocarlo otra vez continúa con las cuentas ya leídas; "Escanear following" arranca de cero. Al terminar, la verificación es la misma que la de un escaneo sin pausas.
-- Reanudar cola: retoma la cola guardada desde la cuenta pendiente. Se habilita siempre que haya una cola guardada y ningún proceso activo, venga de "Detener", de la pestaña oculta, de un error o de una advertencia. Volver a la pestaña no reanuda nada por sí solo. Nunca inicia un escaneo.
+- Reanudar cola: retoma la cola guardada desde la cuenta pendiente. Se habilita siempre que haya una cola guardada y ningún proceso activo, venga de "Detener", de la pestaña oculta, de un error o de una advertencia. Volver a la pestaña no reanuda nada por sí solo. Nunca inicia un escaneo. Desde la 1.1.2 valida que la sesión sea de la cuenta del escaneo del que salió la cola; un escaneo parcial guardado después no la bloquea.
 - Descartar cola: borra la cola pendiente. El primer toque pide confirmación en el panel ("Confirmar descarte"). El historial no se toca.
 
 ## Cómo funciona
@@ -208,7 +216,7 @@ Cada 5 a 10 acciones `ok` hay un cooldown de 1 a 5 minutos, con su línea en el 
 
 | Parámetro | Valor por defecto |
 |---|---|
-| Espera entre acciones de escritura | 35 a 85 segundos, aleatorio |
+| Espera entre acciones de escritura | 10 a 50 segundos, aleatorio |
 | Espera entre lecturas del escaneo | 1 a 5 segundos, aleatorio |
 | Cooldown | cada 5 a 10 acciones `ok`, de 1 a 5 minutos |
 | Tope por sesión | ninguno (el panel muestra la cantidad) |
@@ -236,7 +244,7 @@ Todo se guarda en el `localStorage` de x.com:
 | Clave | Contenido |
 |---|---|
 | `xms.history` | historial de acciones: cuenta, acción, resultado, fecha y hora |
-| `xms.queue` | cola pendiente |
+| `xms.queue` | cola pendiente y, desde la 1.1.2, la referencia del escaneo del que salió |
 | `xms.daily` | contador del día |
 | `xms.settings` | topes elegidos en el panel hasta la 1.0.8, sin uso desde la 1.1.0 |
 | `xms.scan` | último escaneo, o el escaneo parcial en curso o pausado |
@@ -297,7 +305,7 @@ La versión 1.0 (Módulo 1, Mi cuenta: escaneo de following, non-mutuals y accio
 
 | Versión | Alcance |
 |---|---|
-| 1.1 | Lógica de dejar de seguir. Cerrada con la 1.1.0, con el parche 1.1.1. |
+| 1.1 | Lógica de dejar de seguir. Cerrada con la 1.1.0, con los parches 1.1.1 y 1.1.2. |
 | 1.2 | Scrapear otra cuenta: followers de un @usuario. |
 | 1.3 | Interacciones directas (likes, retweets y citas de un tweet propio) y lógica de seguir. |
 | 2.0 | Traducción a español, inglés, portugués, turco, indonesio, árabe (con soporte RTL) e hindi. |
