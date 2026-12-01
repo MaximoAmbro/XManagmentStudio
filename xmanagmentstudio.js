@@ -1,5 +1,5 @@
 /*
- * XManagmentStudio 1.1.0 - Modulo 1, Mi cuenta.
+ * XManagmentStudio 1.1.1 - Modulo 1, Mi cuenta.
  * Corre en x.com dentro de la sesion del usuario. Requiere window.XMS_CONFIG (config.js).
  * No usa la API de X ni credenciales. Lee y actua sobre el DOM.
  */
@@ -813,8 +813,9 @@
       try {
         return await fn();
       } catch (e) {
-        // Una cuenta sin verificar no se reintenta: se salta.
-        if (isControlError(e) || e instanceof UnverifiedError) throw e;
+        // Una cuenta sin verificar no se reintenta: se salta. Un click sin confirmacion
+        // verificable tampoco: un reintento volveria a hacer click.
+        if (isControlError(e) || e instanceof UnverifiedError || e instanceof UnconfirmedError) throw e;
         if (attempt >= T.maxRetries) {
           logError(context, e.message);
           throw e;
@@ -1082,6 +1083,12 @@
   function UnverifiedError(detail) { this.name = 'UnverifiedError'; this.message = detail; }
   UnverifiedError.prototype = Object.create(Error.prototype);
 
+  // Click de dejar de seguir sin confirmacion verificable: el dialogo no aparecio tras el click,
+  // o tras confirmar la cuenta sigue con su disparador. No se reintenta (un reintento seria un
+  // segundo click): la cola queda en pausa por error.
+  function UnconfirmedError(detail) { this.name = 'UnconfirmedError'; this.message = detail; }
+  UnconfirmedError.prototype = Object.create(Error.prototype);
+
   var UNVERIFIED_RESUME = 'No se pudo verificar al reanudar. Revisar a mano.';
   var UNVERIFIED_ACTION = 'No se encontró el botón de dejar de seguir en el perfil. Revisar a mano.';
 
@@ -1143,18 +1150,18 @@
     return null;
   }
 
-  // Cierra el dialogo de confirmacion con "Cancelar" o, si no esta, con Esc.
-  async function cancelDialog() {
+  // Cierra el dialogo de confirmacion con "Cancelar". Si no esta ese boton, no hace ningun
+  // click y devuelve false: la cola queda en pausa por error.
+  async function cancelDialog(handle) {
     var d = confirmDialog();
     if (!d) return true;
-    if (d.cancel) {
-      logMsg('Diálogo de confirmación abierto. Se toca "' + btnText(d.cancel) + '".');
-      d.cancel.click();
-    } else {
-      logMsg('Diálogo de confirmación abierto, sin botón de cancelar. Se manda Esc.');
-      var target = d.dialog || document.body;
-      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+    if (!d.cancel) {
+      logMsg('Diálogo de confirmación abierto al reanudar, sin botón "' + cancelLabels.join('" ni "') + '". No se hace ningún click.');
+      return false;
     }
+    logMsg('Diálogo de confirmación abierto al reanudar. Se toca "' + btnText(d.cancel) + '". Motivo: la acción sobre @' + handle +
+      ' no se confirmó, la cuenta sigue seguida y se repite la acción completa.');
+    d.cancel.click();
     try {
       await waitFor(function () { return !confirmDialog(); }, T.elementTimeout, 'que se cierre el diálogo de confirmación');
       logMsg('Diálogo de confirmación cerrado.');
@@ -1219,7 +1226,13 @@
 
     trigger.click();
     await sleep(rand(T.clickSettle));
-    var d = await waitFor(confirmDialog, T.elementTimeout, 'el diálogo de confirmación de X');
+    var d;
+    try {
+      d = await waitFor(confirmDialog, T.elementTimeout, 'el diálogo de confirmación de X');
+    } catch (e) {
+      if (isControlError(e)) throw e;
+      throw new UnconfirmedError('@' + handle + ': después del click en "' + btnText(trigger) + '" no apareció el diálogo de confirmación de X.');
+    }
     if (isDisabled(d.confirm)) throw new WarnError('Confirmación deshabilitada en @' + handle);
     d.confirm.click();
 
@@ -1230,7 +1243,10 @@
     } catch (e) {
       // Si la advertencia llega despues de que la accion se completo, se registra igual.
       if (e instanceof WarnError && done()) e.completed = true;
-      throw e;
+      if (isControlError(e)) throw e;
+      throw new UnconfirmedError('@' + handle + ': después de confirmar en el diálogo, ' + (findTrigger(handle).trigger
+        ? 'la cuenta sigue con el botón "' + followingLabels.join('" o "') + '".'
+        : 'el diálogo de confirmación siguió abierto.'));
     }
     return 'ok';
   }
@@ -1274,6 +1290,11 @@
     return setPState({ sinceCooldown: (getPState().sinceCooldown || 0) + 1 });
   }
 
+  // Corte de seguridad: cuentas de accion normal seguidas sin boton de dejar de seguir.
+  // No es un tope: frena la cola para que revises la pestana.
+  var UNVERIFIED_RUN_MAX = 3;
+  var NOBUTTON_MSG = 'Pausado: 3 cuentas seguidas sin botón de dejar de seguir. Revisá la pestaña y reanudá.';
+
   // opts.resumed: la cola arranco desde Reanudar cola. Solo en ese caso, y solo antes de
   // la primera accion, se revisa si el dialogo de confirmacion quedo abierto.
   async function processQueue(opts) {
@@ -1293,26 +1314,29 @@
       var result = null;
       var detail = '';
       var inAction = false;
+      var wasInterrupted = false;
       try {
         // Si la pestana ya esta oculta o hubo Detener, se pausa antes de empezar la accion.
         guard();
-        // Al reanudar, un dialogo de confirmacion abierto se cancela antes de seguir.
+        // Al reanudar, un dialogo de confirmacion abierto se cancela antes de seguir. Cancelar
+        // deja la cuenta seguida: nunca se registra ok por esa revision, se repite la accion.
         var sheetOpen = checkSheet && !!confirmDialog();
         checkSheet = false;
-        if (sheetOpen && !(await cancelDialog())) {
-          var sheetMsg = 'El diálogo de confirmación de X sigue abierto antes de procesar @' + handle +
-            ' y no se pudo cerrar. No se hace ningún click. Cerralo a mano y apretá Reanudar cola.';
+        if (sheetOpen && !(await cancelDialog(handle))) {
+          var sheetMsg = 'Pausado por error: el diálogo de confirmación de X sigue abierto antes de procesar @' + handle +
+            ' y no apareció "' + cancelLabels.join('" ni "') + '". No se hace ningún click. Cerralo a mano y apretá Reanudar cola.';
           logError('Diálogo de confirmación', sheetMsg);
           setStatus('paused_error', sheetMsg);
           return;
         }
         inAction = true;
-        var wasInterrupted = q.interrupted && q.interrupted.toLowerCase() === handle.toLowerCase();
+        // Un dialogo cancelado cuenta como accion interrumpida aunque la cola no lo marque.
+        wasInterrupted = sheetOpen || !!(q.interrupted && q.interrupted.toLowerCase() === handle.toLowerCase());
         if (wasInterrupted) {
           // Accion interrumpida por una parada: se revisa el perfil antes de repetirla.
           var state = await readFollowState(handle);
           if (state === 'following') {
-            logMsg('@' + handle + ': la acción interrumpida no se completó. Se reintenta.');
+            logMsg('@' + handle + ': la acción interrumpida no se completó. Se repite completa: click, confirmación y verificación.');
           } else {
             result = 'unverified';
             detail = UNVERIFIED_RESUME;
@@ -1342,12 +1366,22 @@
           incSession();
           incDaily();
           countForCooldown();
+          if (!wasInterrupted) setPState({ unverifiedRun: 0 });
           logMsg('Dejaste de seguir a @' + handle + '.');
         }
         if (e instanceof WarnError || e instanceof StopError) throw e;
         if (e instanceof UnverifiedError) {
           result = 'unverified';
-          detail = e.message;
+          // En una cuenta interrumpida, el disparador ausente despues de la revision se
+          // informa como falta de verificacion al reanudar.
+          detail = wasInterrupted ? UNVERIFIED_RESUME : e.message;
+        } else if (e instanceof UnconfirmedError) {
+          // Sin reintento y sin otro click. La cuenta queda primera en la cola.
+          var unconfMsg = 'Pausado por error: ' + e.message + ' No se reintenta ni se vuelve a hacer click. Revisá el perfil y apretá Reanudar cola.';
+          logError('Dejar de seguir @' + handle, e.message);
+          addHistory(handle, 'unfollow', 'error', e.message);
+          setStatus('paused_error', unconfMsg);
+          return;
         } else {
           addHistory(handle, 'unfollow', 'error', e.message);
           setStatus('paused_error', 'Falló @' + handle + ' tras ' + T.maxRetries + ' reintentos: ' + e.message);
@@ -1364,6 +1398,14 @@
       saveQueue(q, 'cola terminada');
       if (result !== 'unverified') markRow(handle, result);
 
+      // Contador del corte de seguridad. Solo cuentan las acciones normales: una interrumpida
+      // no suma ni lo vuelve a 0.
+      var run3 = 0;
+      if (!wasInterrupted) {
+        run3 = result === 'unverified' ? (getPState().unverifiedRun || 0) + 1 : 0;
+        setPState({ unverifiedRun: run3 });
+      }
+
       if (result === 'ok') {
         incSession();
         incDaily();
@@ -1376,7 +1418,20 @@
       }
       render();
 
-      if (!reconcileQueue()) break;
+      var pending = reconcileQueue();
+
+      // Corte de seguridad antes de la siguiente cuenta. No toca el cooldown. Reanudar sigue
+      // con la siguiente cuenta y el contador arranca de 0. Rige tambien si la tercera era la
+      // ultima de la cola (D-24): en ese caso la cola queda en pausa por error.
+      if (run3 >= UNVERIFIED_RUN_MAX) {
+        setPState({ unverifiedRun: 0 });
+        logMsg('Corte de seguridad: ' + UNVERIFIED_RUN_MAX + ' cuentas seguidas sin botón de dejar de seguir (la última, @' + handle +
+          '). Motivo: puede haber cambiado la interfaz, el idioma o la sesión. La cola queda en pausa.');
+        setStatus(pending ? 'paused_nobutton' : 'paused_error', NOBUTTON_MSG);
+        return;
+      }
+
+      if (!pending) break;
 
       if (result === 'ok' && ps.sinceCooldown >= ps.cooldownAt) {
         var cd = rand(T.cooldownDuration);
@@ -1385,7 +1440,9 @@
         ps = setPState({ sinceCooldown: 0, cooldownAt: rand(T.cooldownEvery) });
         logMsg('Cooldown terminado. Próximo cooldown en ' + ps.cooldownAt + ' acciones.');
         setStatus('running', '');
-      } else if (result === 'ok') {
+      }
+      // D-14: la espera base corre despues de cada ok, tambien despues de un cooldown.
+      if (result === 'ok') {
         await sleep(rand(T.writeDelay), 'Próxima acción');
       } else {
         await sleep(rand(T.readDelay), 'Lectura');
@@ -1545,6 +1602,7 @@
     if (!targets) { logMsg('Primero escaneá tu cuenta.'); return; }
     if (targets.length === 0) { logMsg('No hay cuentas para procesar con esa opción.'); return; }
     saveQueue({ mode: mode, items: targets, total: targets.length, createdAt: new Date().toISOString() });
+    setPState({ unverifiedRun: 0 });
     logMsg('Cola creada: ' + targets.length + ' cuentas, modo ' + MODE_TEXT[mode] + '.');
     startProcess('queue', function () { return processQueue({ resumed: false }); });
   }
@@ -1719,6 +1777,7 @@
     long_pause: ['Pausado (pausa larga)', 's-pause'],
     cooldown: ['Pausado (cooldown)', 's-pause'],
     paused_error: ['Pausado (error)', 's-pause'],
+    paused_nobutton: ['Pausado (sin botón de dejar de seguir)', 's-pause'],
     stopped_warning: ['Detenido (advertencia)', 's-warn'],
     stopped_cap: ['Detenido (tope)', 's-warn'],
     stopped_user: ['Detenido (usuario)', 's-pause'],

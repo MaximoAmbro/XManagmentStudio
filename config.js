@@ -7,7 +7,7 @@
  * Tiempos en milisegundos salvo que el nombre diga otra cosa.
  */
 window.XMS_CONFIG = {
-  version: '1.1.0',
+  version: '1.1.1',
 
   // Ritmo y pausas
   timing: {
@@ -94,7 +94,7 @@ window.XMS_CONFIG = {
   // Texto exacto del boton de confirmacion dentro del dialogo.
   confirmUnfollowLabels: ['Dejar de seguir', 'Unfollow'],
 
-  // Texto exacto del boton para cancelar el dialogo. Si no esta, se manda Esc.
+  // Texto exacto del boton para cancelar el dialogo. Si no esta al reanudar, la cola queda en pausa por error.
   cancelLabels: ['Cancelar', 'Cancel'],
 
   // Rutas de una sola palabra que nunca son un usuario. Se comparan sin distinguir mayusculas.
