@@ -1,5 +1,5 @@
 /*
- * XManagmentStudio 1.1.2 - Modulo 1, Mi cuenta.
+ * XManagmentStudio 1.1.3 - Modulo 1, Mi cuenta.
  * Corre en x.com dentro de la sesion del usuario. Requiere window.XMS_CONFIG (config.js).
  * No usa la API de X ni credenciales. Lee y actua sobre el DOM.
  */
@@ -63,9 +63,18 @@
   function HiddenError() { this.name = 'HiddenError'; this.message = 'Pestaña oculta'; }
   HiddenError.prototype = Object.create(Error.prototype);
 
-  // Errores que cortan el proceso sin reintentos.
+  // D-28: error de red en una lectura (GET) durante la cola, fuera de la fase de escritura.
+  // No es advertencia: withRetry lo reintenta y, si sigue, la cola pausa con paused_error.
+  function ReadNetError(reason, operation) {
+    this.name = 'ReadNetError';
+    this.message = reason;
+    this.operation = operation || '';
+  }
+  ReadNetError.prototype = Object.create(Error.prototype);
+
+  // Errores que cortan el proceso. withRetry solo reintenta ReadNetError entre ellos.
   function isControlError(e) {
-    return e instanceof WarnError || e instanceof StopError || e instanceof HiddenError;
+    return e instanceof WarnError || e instanceof StopError || e instanceof HiddenError || e instanceof ReadNetError;
   }
 
   /* ------------------------------------------------------------------ */
@@ -229,23 +238,43 @@
 
   // kind: 'network' (error de red) o '429'. Durante un escaneo, los errores de red
   // no frenan el proceso: los toma scanPass y reintenta.
-  var net = { watching: false, flag: null, kind: null };
+  // read: error de red en una lectura (D-28). op: operacion (ultimo tramo de la URL).
+  var net = { watching: false, flag: null, kind: null, read: false, op: '' };
 
   function watchedUrl(url) {
     url = String(url || '');
     return C.network.watchPatterns.some(function (p) { return url.indexOf(p) !== -1; });
   }
 
-  function flagNet(reason, kind) {
+  // D-28: una llamada es lectura si es GET y no ocurre entre el click de dejar de seguir y
+  // su verificacion. Cualquier otro metodo, o cualquier llamada en esa fase, es escritura.
+  function isReadCall(method) {
+    return String(method || 'GET').toUpperCase() === 'GET' && !(run && run.writing);
+  }
+
+  // Prioridad de lo pendiente: 429, despues error de red en escritura, despues en lectura.
+  function netRank(kind, read) { return kind === '429' ? 3 : (read ? 1 : 2); }
+
+  function flagNet(reason, kind, read, op) {
     if (!net.watching) return;
-    // Un 429 reemplaza a un error de red pendiente: siempre tiene que frenar.
-    if (!net.flag || (net.kind === 'network' && kind === '429')) {
+    read = kind === 'network' && !!read;
+    if (!net.flag || netRank(kind, read) > netRank(net.kind, net.read)) {
       net.flag = reason;
       net.kind = kind;
+      net.read = read;
+      net.op = op || '';
     }
   }
 
-  function clearNetFlag() { net.flag = null; net.kind = null; }
+  function clearNetFlag() { net.flag = null; net.kind = null; net.read = false; net.op = ''; }
+
+  // Error de lectura pendiente durante la cola (D-28). Lo consume y lo devuelve, o null.
+  function takeQueueReadError() {
+    if (run.kind !== 'queue' || !net.flag || net.kind !== 'network' || !net.read) return null;
+    var e = new ReadNetError(net.flag, net.op);
+    clearNetFlag();
+    return e;
+  }
 
   // Error de red pendiente durante un escaneo. Lo consume y lo devuelve, o null.
   function takeScanNetError() {
@@ -258,13 +287,16 @@
   (function patchNetwork() {
     var origFetch = window.fetch;
     if (origFetch) {
-      window.fetch = function (input) {
+      window.fetch = function (input, init) {
         var url = typeof input === 'string' ? input : (input && input.url);
+        var method = (init && init.method) || (input && typeof input !== 'string' && input.method) || 'GET';
+        // La fase se toma al enviar: una lectura enviada antes del click sigue siendo lectura.
+        var read = isReadCall(method);
         return origFetch.apply(this, arguments).then(function (res) {
           if (res && res.status === 429 && watchedUrl(url)) flagNet('HTTP 429 en ' + shortUrl(url), '429');
           return res;
         }, function (err) {
-          if (err && err.name !== 'AbortError' && watchedUrl(url)) flagNet('Error de red en ' + shortUrl(url), 'network');
+          if (err && err.name !== 'AbortError' && watchedUrl(url)) flagNet('Error de red en ' + shortUrl(url), 'network', read && !(run && run.writing), shortUrl(url));
           throw err;
         });
       };
@@ -273,16 +305,18 @@
     var XS = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.open = function (method, url) {
       this.__xmsUrl = url;
+      this.__xmsMethod = method;
       return XO.apply(this, arguments);
     };
     XMLHttpRequest.prototype.send = function () {
       var xhr = this;
       if (watchedUrl(xhr.__xmsUrl)) {
+        var read = isReadCall(xhr.__xmsMethod);
         xhr.addEventListener('load', function () {
           if (xhr.status === 429) flagNet('HTTP 429 en ' + shortUrl(xhr.__xmsUrl), '429');
         });
         xhr.addEventListener('error', function () {
-          flagNet('Error de red en ' + shortUrl(xhr.__xmsUrl), 'network');
+          flagNet('Error de red en ' + shortUrl(xhr.__xmsUrl), 'network', read && !(run && run.writing), shortUrl(xhr.__xmsUrl));
         });
       }
       return XS.apply(this, arguments);
@@ -307,8 +341,10 @@
 
   function detectWarning() {
     // En el escaneo, un error de red no es advertencia: lo reintenta scanPass.
-    // En las acciones de dejar de seguir sigue frenando como antes.
-    if (net.flag && !(run.kind === 'scan' && net.kind === 'network')) return net.flag;
+    // En la cola, un error de red en una lectura tampoco (D-28): lo toma guard(true) como
+    // ReadNetError. Los errores de red en escrituras y los 429 siguen frenando como antes.
+    if (net.flag && !(run.kind === 'scan' && net.kind === 'network') &&
+      !(run.kind === 'queue' && net.kind === 'network' && net.read)) return net.flag;
     var path = location.pathname;
     for (var i = 0; i < blockedRe.length; i++) {
       if (blockedRe[i].test(path)) return 'Redirección a ' + path;
@@ -325,11 +361,18 @@
   }
 
   // run.pause guarda la primera causa de pausa: 'hidden', 'user' o 'replaced'.
-  function guard() {
+  // reading: la espera es una lectura de la pagina (waitFor). Solo ahi un error de lectura
+  // pendiente corta como ReadNetError. En las esperas fijas (sleep) queda pendiente y lo toma
+  // la siguiente lectura, que es la que se reintenta.
+  function guard(reading) {
     if (run.pause === 'hidden') throw new HiddenError();
     if (run.pause) throw new StopError(run.pause);
     var w = detectWarning();
     if (w) throw new WarnError(w);
+    if (reading) {
+      var rn = takeQueueReadError();
+      if (rn) throw rn;
+    }
   }
 
   /* ------------------------------------------------------------------ */
@@ -361,7 +404,7 @@
     var end = Date.now() + timeout;
     return new Promise(function (resolve, reject) {
       (function tick() {
-        try { guard(); } catch (e) { reject(e); return; }
+        try { guard(true); } catch (e) { reject(e); return; }
         var v;
         try { v = fn(); } catch (e) { v = null; }
         if (v) { resolve(v); return; }
@@ -815,9 +858,12 @@
       } catch (e) {
         // Una cuenta sin verificar no se reintenta: se salta. Un click sin confirmacion
         // verificable tampoco: un reintento volveria a hacer click.
-        if (isControlError(e) || e instanceof UnverifiedError || e instanceof UnconfirmedError) throw e;
+        // Un error de lectura (D-28) si se reintenta: solo ocurre antes del click.
+        var readErr = e instanceof ReadNetError;
+        if (!readErr && (isControlError(e) || e instanceof UnverifiedError || e instanceof UnconfirmedError)) throw e;
         if (attempt >= T.maxRetries) {
-          logError(context, e.message);
+          // El error de lectura lo registra processQueue al pausar la cola.
+          if (!readErr) logError(context, e.message);
           throw e;
         }
         var wait = T.retryBase * Math.pow(T.retryFactor, attempt);
@@ -1224,6 +1270,19 @@
     if (!trigger) throw new Error('El botón de dejar de seguir de @' + handle + ' desapareció antes del click.');
     if (isDisabled(trigger)) throw new WarnError('Botón de dejar de seguir deshabilitado en @' + handle);
 
+    // Una lectura fallida pendiente se reintenta antes del click, nunca despues.
+    guard(true);
+    // Fase de escritura (D-28): desde el click hasta la verificacion, cualquier error de red
+    // cuenta como escritura y frena como advertencia, igual que antes.
+    run.writing = true;
+    try {
+      return await clickAndConfirm(handle, trigger);
+    } finally {
+      run.writing = false;
+    }
+  }
+
+  async function clickAndConfirm(handle, trigger) {
     trigger.click();
     await sleep(rand(T.clickSettle));
     var d;
@@ -1295,6 +1354,13 @@
   var UNVERIFIED_RUN_MAX = 3;
   var NOBUTTON_MSG = 'Pausado: 3 cuentas seguidas sin botón de dejar de seguir. Revisá la pestaña y reanudá.';
 
+  // D-28: pausa por una lectura que siguio fallando. La cola guardada no se toca.
+  function pauseOnReadError(e) {
+    var op = e.operation || e.message;
+    logError('Lectura ' + op, e.message);
+    setStatus('paused_error', 'Pausado por error de lectura: ' + op + '. La cola queda guardada. Revisá la pestaña y apretá Reanudar cola.');
+  }
+
   // opts.resumed: la cola arranco desde Reanudar cola. Solo en ese caso, y solo antes de
   // la primera accion, se revisa si el dialogo de confirmacion quedo abierto.
   async function processQueue(opts) {
@@ -1334,7 +1400,8 @@
         wasInterrupted = sheetOpen || !!(q.interrupted && q.interrupted.toLowerCase() === handle.toLowerCase());
         if (wasInterrupted) {
           // Accion interrumpida por una parada: se revisa el perfil antes de repetirla.
-          var state = await readFollowState(handle);
+          // Es una lectura: un error de red se reintenta igual que en la accion (D-28).
+          var state = await withRetry('Revisar @' + handle, function () { return readFollowState(handle); });
           if (state === 'following') {
             logMsg('@' + handle + ': la acción interrumpida no se completó. Se repite completa: click, confirmación y verificación.');
           } else {
@@ -1346,6 +1413,12 @@
           result = await withRetry('Dejar de seguir @' + handle, function () { return unfollowOne(handle); });
         }
       } catch (e) {
+        // D-28: lectura fallida tras los reintentos. Fue antes de cualquier click, asi que la
+        // cuenta queda primera tal como estaba: sin historial, sin contadores y sin marca.
+        if (e instanceof ReadNetError) {
+          pauseOnReadError(e);
+          return;
+        }
         // Parada en medio de una accion (pestana oculta, Detener o advertencia sin
         // accion completada): queda interrumpida y se revisa al reanudar.
         if (isControlError(e) && inAction && !(e instanceof WarnError && e.completed)) {
@@ -1459,6 +1532,7 @@
     active: false,
     kind: '',
     pause: null,          // primera causa de pausa: 'hidden', 'user' (Detener) o 'replaced'
+    writing: false,       // entre el click de dejar de seguir y su verificacion (D-28)
     waitUntil: 0,
     waitLabel: '',
     scanCount: 0,
@@ -1544,6 +1618,9 @@
         setStatus('paused_user', kind === 'scan'
           ? 'Escaneo detenido por el usuario (Detener).' + partialTxt
           : 'Detenido por el usuario (Detener). La cola queda guardada. Apretá Reanudar cola para seguir.');
+      } else if (e instanceof ReadNetError) {
+        // Lectura fallida fuera de una cuenta (D-28): misma pausa que dentro de processQueue.
+        pauseOnReadError(e);
       } else if (e instanceof HiddenError) {
         setStatus('paused_hidden', kind === 'scan' ? HIDDEN_MSG.scan + partialTxt : HIDDEN_MSG.queue);
       } else {
@@ -1556,6 +1633,7 @@
       run.active = false;
       run.kind = '';
       run.pause = null;
+      run.writing = false;
       run.waitUntil = 0;
       run.scanCount = 0;
       run.scanTotal = null;
@@ -1611,6 +1689,11 @@
     if (ui.replaceMsg) ui.replaceMsg.textContent = '';
   }
 
+  // Rotulo de una cola parcial (D-27): N non-mutuals en la cola, M del contador del perfil.
+  function partialQueueLabel(q) {
+    return 'Cola parcial: ' + q.total + ' de ' + fmtTotal(q.source.total);
+  }
+
   function startQueue(mode) {
     if (run.active) { cancelReplace(); logMsg('Ya hay un proceso activo.'); return; }
     var confirmed = !!replaceArmed && replaceMode === mode;
@@ -1618,8 +1701,14 @@
     var check = refreshPreflight();
     if (!check.ok) { logMsg('No se puede iniciar: ' + check.message); render(); return; }
     var scan = getScan();
-    var vr = verifyReason(scan);
-    if (vr) { logMsg('No se puede iniciar: ' + vr); render(); return; }
+    // D-27: un escaneo parcial con non-mutuals leidas alcanza para crear una cola parcial.
+    var partial = !!(scan && scan.partial);
+    if (partial) {
+      if (!scan.nonMutuals || scan.nonMutuals.length === 0) { logMsg('No hay non-mutuals leídas en el escaneo parcial.'); render(); return; }
+    } else {
+      var vr = verifyReason(scan);
+      if (vr) { logMsg('No se puede iniciar: ' + vr); render(); return; }
+    }
     var targets = buildTargets(mode);
     if (!targets) { logMsg('Primero escaneá tu cuenta.'); return; }
     if (targets.length === 0) { logMsg('No hay cuentas para procesar con esa opción.'); return; }
@@ -1634,13 +1723,19 @@
       return;
     }
     if (prev) saveQueue(null, 'reemplazada por una nueva (' + prev.items.length + ' cuentas pendientes)');
-    saveQueue({
-      mode: mode, items: targets, total: targets.length, createdAt: new Date().toISOString(),
-      // Referencia del escaneo de origen: Reanudar cola valida contra esto, no contra xms.scan.
-      source: { me: scan.me, at: scan.at, nonMutuals: scan.nonMutuals.length }
-    });
+    // Referencia del escaneo de origen: Reanudar cola valida contra esto, no contra xms.scan.
+    // Una cola parcial guarda ademas el contador del perfil (M de "Cola parcial: N de M").
+    // Terminar el escaneo despues no la amplia: para el resto hay que crear otra cola.
+    var source = { me: scan.me, at: scan.at, nonMutuals: scan.nonMutuals.length };
+    if (partial) {
+      source.partial = true;
+      source.total = scan.profileFollowingCount === undefined ? null : scan.profileFollowingCount;
+    }
+    var nq = { mode: mode, items: targets, total: targets.length, createdAt: new Date().toISOString(), source: source };
+    saveQueue(nq);
     setPState({ unverifiedRun: 0 });
-    logMsg('Cola creada: ' + targets.length + ' cuentas, modo ' + MODE_TEXT[mode] + '.');
+    logMsg('Cola creada: ' + targets.length + ' cuentas, modo ' + MODE_TEXT[mode] + '.' + (partial ? ' ' + partialQueueLabel(nq) +
+      '. Sale de un escaneo parcial: terminar el escaneo no la amplía.' : ''));
     startProcess('queue', function () { return processQueue({ resumed: false }); });
   }
 
@@ -2068,11 +2163,15 @@
     renderCounter();
 
     var q = getQueue();
-    ui.queueInfo.textContent = q && q.items.length ? 'Cola: ' + q.items.length + ' pendientes' : '';
+    ui.queueInfo.textContent = !(q && q.items.length) ? '' : q.source && q.source.partial
+      ? partialQueueLabel(q) + ' (' + q.items.length + ' pendientes)'
+      : 'Cola: ' + q.items.length + ' pendientes';
 
     var busy = run.active;
     var blocked = !(pf && pf.ok);
-    var unverified = !scan || !!vr;
+    // D-27: con un escaneo parcial guardado (y sin escanear) se puede crear una cola parcial.
+    // Si no hay non-mutuals leidas, el click lo explica en el log.
+    var unverified = !scan || (!!vr && !(partial && !scanning));
     ui.btnScan.disabled = busy || blocked;
     ui.btnResumeScan.disabled = busy || blocked || !partial;
     ui.btnAll.disabled = busy || blocked || unverified;

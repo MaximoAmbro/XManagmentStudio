@@ -7,7 +7,7 @@
  * Tiempos en milisegundos salvo que el nombre diga otra cosa.
  */
 window.XMS_CONFIG = {
-  version: '1.1.2',
+  version: '1.1.3',
 
   // Ritmo y pausas
   timing: {

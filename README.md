@@ -2,15 +2,23 @@
 
 Herramienta para revisar y dejar de seguir, en X, las cuentas que no te siguen de vuelta. Corre desde tu propia sesión en x.com mediante un bookmarklet. No usa la API de X, tokens ni credenciales.
 
-Versión actual: 1.1.2. Cubre el Módulo 1, Mi cuenta.
+Versión actual: 1.1.3. Cubre el Módulo 1, Mi cuenta.
 
-Estado: la 1.1.0 fue la primera versión con la lógica de dejar de seguir funcionando de punta a punta, y la 1.1.1 y la 1.1.2 son parches sobre ella. La prueba real de la 1.1.0 se hace con la 1.1.2 instalada. La versión 1.0 quedó cerrada con la 1.0.6, y la 1.0.7 y la 1.0.8 fueron parches.
+Estado: la 1.1.0 fue la primera versión con la lógica de dejar de seguir funcionando de punta a punta, y la 1.1.1, la 1.1.2 y la 1.1.3 son parches sobre ella. La prueba real de la 1.1.0 se hace con la 1.1.3 instalada. La versión 1.0 quedó cerrada con la 1.0.6, y la 1.0.7 y la 1.0.8 fueron parches.
 
 ## Acceso
 
 Página principal: https://maximoambro.github.io/XManagmentStudio/
 
-La versión 1.1.2 tiene acceso abierto. Cualquiera puede instalar el bookmarklet desde esa página.
+La versión 1.1.3 tiene acceso abierto. Cualquiera puede instalar el bookmarklet desde esa página.
+
+### Cambios en 1.1.3
+
+Parche sobre la 1.1.2. Si tenías el marcador de la 1.1.2, borralo y arrastrá el nuevo.
+
+- **Cola desde un escaneo parcial.** Con un escaneo parcial guardado, los botones de acción se habilitan. La cola incluye solo las non-mutuals leídas hasta ese momento y el panel la muestra como "Cola parcial: N de M": N son las cuentas de la cola y M el contador de Siguiendo de tu perfil. Si el escaneo parcial no tiene ninguna non-mutual leída, la cola no se crea y el log dice "No hay non-mutuals leídas en el escaneo parcial.". Terminar el escaneo después no amplía la cola: para el resto hay que crear otra, con la misma confirmación de reemplazo de la 1.1.2. Un escaneo completo sin verificar sigue sin habilitar las acciones.
+- **Una lectura que falla por red ya no detiene la cola como advertencia.** Si X marca "Error de red en <operación>" en una llamada que solo lee datos mientras se abre o se revisa un perfil (por ejemplo `UserOriginalsTimeline`), el script lo reintenta 2 veces con la espera de reintentos (15 y 30 segundos). Si sigue fallando, la cola pasa a "Pausado (error)" con el mensaje "Pausado por error de lectura: <operación>. La cola queda guardada. Revisá la pestaña y apretá Reanudar cola.". La cuenta queda primera en la cola, sin `ok`, sin sumar a los contadores, y el error queda en `xms.errors`. "Reanudar cola" sigue con esa cuenta.
+- Cuenta como lectura una llamada `GET` enviada antes del click de dejar de seguir. Cualquier otro método (`POST` y demás) y cualquier llamada entre el click y la verificación cuentan como escritura y siguen deteniendo como advertencia, igual que un 429, un botón deshabilitado o una redirección a verificación.
 
 ### Cambios en 1.1.2
 
@@ -180,7 +188,7 @@ y abrí `http://localhost:8000`.
 3. Tocá "Escanear following". El script abre tu perfil para leer el contador "Siguiendo", recorre `/{usuario}/following` una vez con desplazamiento automático hasta el final y al terminar vuelve a tu perfil para leer el contador otra vez. No lee la lista de followers. Dejá la pestaña abierta y visible. El panel muestra "No seguidores hasta ahora: N (leídas X de Y)" mientras avanza, y la lista se va completando al final de cada ronda. Todo es provisional hasta que el escaneo termina: una marca "Te sigue" que aparece tarde puede bajar el número.
 
    Si salís de la pestaña o tocás "Detener", el escaneo se pausa y queda guardado como parcial. Para seguir, volvé a la pestaña y tocá "Reanudar escaneo". El script vuelve a leer el contador de Siguiendo: si es igual al del inicio, sigue desde las cuentas ya leídas; si cambió, te pregunta antes de seguir. "Escanear following" siempre arranca de cero.
-4. Al terminar, el panel muestra los non-mutuals: cuentas que seguís y que no tienen la marca "Te sigue". Debajo aparece si el escaneo quedó verificado o el motivo por el que no. Sin verificación, las acciones no se habilitan.
+4. Al terminar, el panel muestra los non-mutuals: cuentas que seguís y que no tienen la marca "Te sigue". Debajo aparece si el escaneo quedó verificado o el motivo por el que no. Sin verificación, las acciones no se habilitan, salvo con un escaneo parcial (ver abajo).
 5. Marcá cuentas con los checkboxes. Hay botones para seleccionar y deseleccionar todo, y un contador de seleccionadas.
 6. Elegí una acción:
    - Dejar de seguir a todos los non-mutuals.
@@ -188,6 +196,8 @@ y abrí `http://localhost:8000`.
    - Dejar de seguir a todos menos los seleccionados.
 
 El botón de la acción es la única confirmación. Al tocarlo, se arma la cola y arranca. Si ya hay una cola con cuentas pendientes, el primer toque pide confirmación en el panel y el botón pasa a "Confirmar": el segundo toque, dentro de 8 segundos, borra la cola anterior y crea la nueva. Dejá la pestaña de X visible mientras corre. Si salís, la cola se pausa y queda guardada. Para seguir, volvé a la pestaña y apretá "Reanudar cola".
+
+Con un escaneo parcial guardado también se puede crear una cola, desde la 1.1.3. Incluye solo las non-mutuals leídas hasta la pausa y el panel la muestra como "Cola parcial: N de M" (N cuentas en la cola, M el contador de Siguiendo del perfil). Es provisional como la lista: el chequeo en el perfil antes de cada acción vuelve a revisar la marca "Te sigue". Si el parcial no tiene ninguna non-mutual leída, la cola no se crea. Terminar el escaneo después no amplía la cola: para incluir el resto, creá otra.
 
 Cualquier parada pausa la cola y la deja guardada: "Detener", la pestaña oculta, un error o una advertencia. La cola solo se borra con "Descartar cola", al confirmar una cola nueva o cuando no le quedan cuentas.
 
@@ -230,12 +240,15 @@ Hay un solo proceso activo a la vez, también entre pestañas.
 
 El proceso se detiene de inmediato y guarda la cola si detecta:
 
-- una respuesta HTTP 429 o un error de red en las llamadas a la API interna de X que hace la página mientras corre el proceso;
+- una respuesta HTTP 429 en las llamadas a la API interna de X que hace la página mientras corre el proceso;
+- un error de red en una de esas llamadas que no es lectura: cualquier método distinto de `GET`, o cualquier llamada entre el click de dejar de seguir y su verificación;
 - un mensaje de límite de acciones o de error genérico en la interfaz de X;
 - el botón de dejar de seguir o la confirmación deshabilitados;
 - una redirección a inicio de sesión, verificación o cuenta bloqueada.
 
 Solo se reanuda a mano.
+
+Desde la 1.1.3, un error de red en una lectura de la cola (`GET` antes del click) no es advertencia: se reintenta 2 veces y, si sigue, la cola pasa a "Pausado (error)" con "Pausado por error de lectura: <operación>.". Durante el escaneo, los errores de red se reintentan como antes (hasta 3 veces, de 3 a 8 segundos).
 
 ### Persistencia
 
@@ -244,7 +257,7 @@ Todo se guarda en el `localStorage` de x.com:
 | Clave | Contenido |
 |---|---|
 | `xms.history` | historial de acciones: cuenta, acción, resultado, fecha y hora |
-| `xms.queue` | cola pendiente y, desde la 1.1.2, la referencia del escaneo del que salió |
+| `xms.queue` | cola pendiente y, desde la 1.1.2, la referencia del escaneo del que salió; desde la 1.1.3, si salió de un escaneo parcial (`source.partial`) y el contador del perfil (`source.total`) |
 | `xms.daily` | contador del día |
 | `xms.settings` | topes elegidos en el panel hasta la 1.0.8, sin uso desde la 1.1.0 |
 | `xms.scan` | último escaneo, o el escaneo parcial en curso o pausado |
@@ -297,6 +310,9 @@ Cuando X cambia su interfaz, lo normal es que solo haya que tocar los selectores
 - Si algo falla en un escaneo, tocá "Copiar log" y guardá el texto. Ahí figura por qué terminó la lectura.
 - Si la marca "Te sigue" de una fila tarda en aparecer y la fila sale de la pantalla antes, esa cuenta queda como non-mutual. El chequeo en su perfil antes de dejar de seguir la vuelve a revisar.
 - La detección de 429 se apoya en observar `fetch` y `XMLHttpRequest` de la página. Si X cambia cómo hace sus llamadas, queda la detección por mensajes y redirecciones.
+- La diferencia entre lectura y escritura sale del método HTTP de cada llamada que hace X (`GET` es lectura). Las llamadas las hace la página, no el script. Si X lee datos con `POST`, ese error de red sigue deteniendo como advertencia.
+- Un error de lectura que aparece durante una espera (entre acciones o en un cooldown) no corta la espera: lo toma la lectura siguiente, que es la que se reintenta.
+- Una cola parcial sale de una lista provisional. Una marca "Te sigue" que el escaneo todavía no vio puede dejar una cuenta mutual en la cola. El chequeo en el perfil antes de dejar de seguir la vuelve a revisar y la registra como `mutual`.
 - Si X deja de mostrar la marca "Te sigue" en una cuenta que sí te sigue, esa cuenta aparece como non-mutual. El chequeo en su perfil antes de dejar de seguir la vuelve a revisar.
 
 ## Roadmap
@@ -305,7 +321,7 @@ La versión 1.0 (Módulo 1, Mi cuenta: escaneo de following, non-mutuals y accio
 
 | Versión | Alcance |
 |---|---|
-| 1.1 | Lógica de dejar de seguir. Cerrada con la 1.1.0, con los parches 1.1.1 y 1.1.2. |
+| 1.1 | Lógica de dejar de seguir. Cerrada con la 1.1.0, con los parches 1.1.1, 1.1.2 y 1.1.3. |
 | 1.2 | Scrapear otra cuenta: followers de un @usuario. |
 | 1.3 | Interacciones directas (likes, retweets y citas de un tweet propio) y lógica de seguir. |
 | 2.0 | Traducción a español, inglés, portugués, turco, indonesio, árabe (con soporte RTL) e hindi. |
