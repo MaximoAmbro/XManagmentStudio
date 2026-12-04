@@ -1,5 +1,5 @@
 /*
- * XManagmentStudio 1.1.3 - Modulo 1, Mi cuenta.
+ * XManagmentStudio 1.1.4 - Modulo 1, Mi cuenta.
  * Corre en x.com dentro de la sesion del usuario. Requiere window.XMS_CONFIG (config.js).
  * No usa la API de X ni credenciales. Lee y actua sobre el DOM.
  */
@@ -1950,7 +1950,7 @@
     ui.session = h('b');
     ui.daily = h('b');
     ui.nextPause = h('b');
-    ui.wait = h('b');
+    ui.waitLine = h('div', { 'class': 'waitln', style: 'padding:6px 12px;border-top:1px solid #16263F' });
     ui.reason = h('div', { 'class': 'muted full' });
     ui.hiddenNote = h('div', { 'class': 'muted full' });
     ui.pf = h('div', { 'class': 'full' });
@@ -1994,7 +1994,6 @@
         h('div', null, [h('em', { text: 'Sesión' }), ui.session]),
         h('div', null, [h('em', { text: 'Hoy' }), ui.daily]),
         h('div', null, [h('em', { text: 'Cooldown en' }), ui.nextPause]),
-        h('div', null, [h('em', { text: 'Espera' }), ui.wait]),
         ui.reason
       ]),
       h('div', { 'class': 'sec' }, [
@@ -2020,6 +2019,7 @@
           ui.capsInfo
         ])
       ]),
+      ui.waitLine,
       h('div', { 'class': 'loghd' }, [ui.btnCopy, ui.copyMsg]),
       ui.log
     ]);
@@ -2114,7 +2114,7 @@
     ui.capsInfo.textContent = 'Sesión: ' + getSessionCount() + '. Hoy: ' + getDaily().count + '. Sin tope: la cola no se frena por cantidad. ' +
       'Referencia anterior: ' + C.limits.perSession + ' por sesión y ' + C.limits.perDay + ' por día.';
     ui.nextPause.textContent = ps.cooldownAt ? Math.max(0, ps.cooldownAt - (ps.sinceCooldown || 0)) + ' acciones' : '-';
-    ui.wait.textContent = run.waitUntil ? run.waitLabel + ' ' + fmtTime(run.waitUntil - Date.now()) : '-';
+    ui.waitLine.textContent = run.waitUntil ? run.waitLabel + ' ' + fmtTime(run.waitUntil - Date.now()) : '-';
 
     var scan = getScan();
     var scanning = run.active && run.kind === 'scan';

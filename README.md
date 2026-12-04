@@ -2,15 +2,22 @@
 
 Herramienta para revisar y dejar de seguir, en X, las cuentas que no te siguen de vuelta. Corre desde tu propia sesión en x.com mediante un bookmarklet. No usa la API de X, tokens ni credenciales.
 
-Versión actual: 1.1.3. Cubre el Módulo 1, Mi cuenta.
+Versión actual: 1.1.4. Cubre el Módulo 1, Mi cuenta.
 
-Estado: la 1.1.0 fue la primera versión con la lógica de dejar de seguir funcionando de punta a punta, y la 1.1.1, la 1.1.2 y la 1.1.3 son parches sobre ella. La prueba real de la 1.1.0 se hace con la 1.1.3 instalada. La versión 1.0 quedó cerrada con la 1.0.6, y la 1.0.7 y la 1.0.8 fueron parches.
+Estado: la 1.1.0 fue la primera versión con la lógica de dejar de seguir funcionando de punta a punta, y la 1.1.1, la 1.1.2, la 1.1.3 y la 1.1.4 son parches sobre ella. La prueba real de la 1.1.0 se hace con la 1.1.4 instalada. La versión 1.0 quedó cerrada con la 1.0.6, y la 1.0.7 y la 1.0.8 fueron parches.
 
 ## Acceso
 
 Página principal: https://maximoambro.github.io/XManagmentStudio/
 
-La versión 1.1.3 tiene acceso abierto. Cualquiera puede instalar el bookmarklet desde esa página.
+La versión 1.1.4 tiene acceso abierto. Cualquiera puede instalar el bookmarklet desde esa página.
+
+### Cambios en 1.1.4
+
+Parche sobre la 1.1.3. Si tenías el marcador de la 1.1.3, borralo y arrastrá el nuevo.
+
+- **Cooldown cada 5 a 15 acciones.** El cooldown de 1 a 5 minutos ahora llega después de un número al azar entre 5 y 15 acciones `ok` (antes 5 a 10). El número se vuelve a sortear después de cada cooldown. La duración y la espera entre acciones no cambian.
+- **Contador de la próxima espera encima de "Copiar log".** El tiempo restante de la espera en curso (por ejemplo "Próxima acción 0:42") se muestra en su propia fila, encima del botón "Copiar log". La fila "Espera" del bloque de estado se quitó para no repetir el dato. Sin espera, el contador muestra "-".
 
 ### Cambios en 1.1.3
 
@@ -149,7 +156,7 @@ Si tenías el marcador de la 1.0.1, borralo y arrastrá el nuevo. Si la pestaña
 
 ## Advertencia de riesgo
 
-Usar automatizaciones puede contravenir las reglas de X y provocar restricciones o el cierre de la cuenta. Desde la 1.1.0 no hay tope diario ni por sesión: el script deja de seguir a toda la cola, con una espera de 10 a 50 segundos entre acciones y un cooldown de 1 a 5 minutos cada 5 a 10 acciones. Esos valores reducen el riesgo, pero no lo eliminan, y el riesgo para tu cuenta lo asumís vos. Si X muestra una advertencia, el proceso se detiene. Antes de reanudar, revisá tu cuenta y esperá.
+Usar automatizaciones puede contravenir las reglas de X y provocar restricciones o el cierre de la cuenta. Desde la 1.1.0 no hay tope diario ni por sesión: el script deja de seguir a toda la cola, con una espera de 10 a 50 segundos entre acciones y un cooldown de 1 a 5 minutos cada 5 a 15 acciones. Esos valores reducen el riesgo, pero no lo eliminan, y el riesgo para tu cuenta lo asumís vos. Si X muestra una advertencia, el proceso se detiene. Antes de reanudar, revisá tu cuenta y esperá.
 
 Usalo bajo tu responsabilidad.
 
@@ -203,7 +210,7 @@ Cualquier parada pausa la cola y la deja guardada: "Detener", la pestaña oculta
 
 Para cada cuenta, el script abre su perfil y confirma que muestra "@cuenta". Si aparece la marca "Te sigue", la registra como `mutual` y no toca nada. Si no, busca el botón "Siguiendo" cuyo `aria-label` dice "Dejar de seguir a @cuenta", lo toca y confirma en el diálogo con "Dejar de seguir". Si el botón nombra a otra cuenta, no hace click y registra el error. Si el perfil no muestra el botón, la cuenta se salta como `unverified`. Después de 3 cuentas seguidas en esa situación, la cola se pausa con el estado "Pausado (sin botón de dejar de seguir)".
 
-Cada 5 a 10 acciones `ok` hay un cooldown de 1 a 5 minutos, con su línea en el log. No hay tope: la cola sigue hasta terminar, salvo que la pauses, que X muestre una advertencia o que salte el corte de seguridad de 3 cuentas seguidas sin botón de dejar de seguir.
+Cada 5 a 15 acciones `ok` hay un cooldown de 1 a 5 minutos, con su línea en el log. No hay tope: la cola sigue hasta terminar, salvo que la pauses, que X muestre una advertencia o que salte el corte de seguridad de 3 cuentas seguidas sin botón de dejar de seguir.
 
 ### Barra de estado
 
@@ -211,7 +218,8 @@ Cada 5 a 10 acciones `ok` hay un cooldown de 1 a 5 minutos, con su línea en el 
 - Sesión: acciones `ok` hechas en esta pestaña. Solo informa.
 - Hoy: acciones `ok` del día. Se reinicia con la fecha local. Solo informa.
 - Cooldown en: acciones `ok` que faltan para el próximo cooldown.
-- Espera: tiempo restante de la espera en curso.
+
+Encima del botón "Copiar log" hay un contador con el tiempo restante de la espera en curso, por ejemplo "Próxima acción 0:42" o "Cooldown 3:10". Sin espera muestra "-". Desde la 1.1.4 reemplaza a la fila "Espera" de la barra de estado.
 
 ### Botones de control
 
@@ -228,7 +236,7 @@ Cada 5 a 10 acciones `ok` hay un cooldown de 1 a 5 minutos, con su línea en el 
 |---|---|
 | Espera entre acciones de escritura | 10 a 50 segundos, aleatorio |
 | Espera entre lecturas del escaneo | 1 a 5 segundos, aleatorio |
-| Cooldown | cada 5 a 10 acciones `ok`, de 1 a 5 minutos |
+| Cooldown | cada 5 a 15 acciones `ok`, de 1 a 5 minutos |
 | Tope por sesión | ninguno (el panel muestra la cantidad) |
 | Tope por día | ninguno (el panel muestra la cantidad) |
 
@@ -321,7 +329,7 @@ La versión 1.0 (Módulo 1, Mi cuenta: escaneo de following, non-mutuals y accio
 
 | Versión | Alcance |
 |---|---|
-| 1.1 | Lógica de dejar de seguir. Cerrada con la 1.1.0, con los parches 1.1.1, 1.1.2 y 1.1.3. |
+| 1.1 | Lógica de dejar de seguir. Cerrada con la 1.1.0, con los parches 1.1.1, 1.1.2, 1.1.3 y 1.1.4. |
 | 1.2 | Scrapear otra cuenta: followers de un @usuario. |
 | 1.3 | Interacciones directas (likes, retweets y citas de un tweet propio) y lógica de seguir. |
 | 2.0 | Traducción a español, inglés, portugués, turco, indonesio, árabe (con soporte RTL) e hindi. |
