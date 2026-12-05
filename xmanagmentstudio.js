@@ -1,5 +1,5 @@
 /*
- * XManagmentStudio 1.1.4 - Modulo 1, Mi cuenta.
+ * XManagmentStudio 1.1.5 - Modulo 1, Mi cuenta.
  * Corre en x.com dentro de la sesion del usuario. Requiere window.XMS_CONFIG (config.js).
  * No usa la API de X ni credenciales. Lee y actua sobre el DOM.
  */
@@ -383,14 +383,56 @@
     return Math.floor(range.min + Math.random() * (range.max - range.min + 1));
   }
 
-  function sleep(ms, label) {
-    var end = Date.now() + ms;
+  // D-35: registro de precision de las esperas. vis.changes cuenta los cambios de visibilidad
+  // para saber si la pestana estuvo oculta en algun momento de una espera o de una vuelta.
+  var vis = { changes: 0 };
+  var TIMER_LATE_VISIBLE = 1500;
+  var TIMER_LATE_HIDDEN = 65000;
+
+  function tabHidden() { return document.visibilityState === 'hidden'; }
+
+  function clockText(ts) {
+    var d = new Date(ts);
+    return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+  }
+
+  // Una linea por espera con etiqueta: inicio, duracion planeada, duracion real y pestana oculta.
+  function logWait(label, start, planned, real, hidden, cut) {
+    logMsg('Espera "' + label + '": inicio ' + clockText(start) + ', planeada ' + Math.round(planned) + ' ms, real ' + Math.round(real) +
+      ' ms, pestaña oculta en algún momento: ' + (hidden ? 'sí' : 'no') + '.' + (cut ? ' Cortada: ' + cut + '.' : ''));
+  }
+
+  // quiet: la espera es parte de una ventana mas larga que registra su propia linea (writeDelay
+  // con verificacion). El control de retraso de temporizador corre igual.
+  function sleep(ms, label, quiet) {
+    var start = Date.now();
+    var end = start + ms;
+    var ch0 = vis.changes;
+    var hid0 = tabHidden();
     if (label) { run.waitUntil = end; run.waitLabel = label; }
     return new Promise(function (resolve, reject) {
+      var last = start;
+      var lastCh = ch0;
+      var lastHid = hid0;
+      var finish = function (cut) {
+        if (label && !quiet) logWait(label, start, ms, Date.now() - start, hid0 || tabHidden() || vis.changes !== ch0, cut);
+      };
       (function tick() {
-        try { guard(); } catch (e) { clearWait(label); reject(e); return; }
+        var now = Date.now();
+        if (label) {
+          // Retraso de temporizador: una vuelta que tarda mucho mas que los 250 ms pedidos.
+          var hidTick = lastHid || tabHidden() || vis.changes !== lastCh;
+          var gap = now - last;
+          if (gap > (hidTick ? TIMER_LATE_HIDDEN : TIMER_LATE_VISIBLE)) {
+            logMsg('Retraso de temporizador: ' + gap + ' ms en una vuelta de la espera "' + label + '" (pestaña ' + (hidTick ? 'oculta' : 'visible') + ').');
+          }
+          last = now;
+          lastCh = vis.changes;
+          lastHid = tabHidden();
+        }
+        try { guard(); } catch (e) { clearWait(label); finish(e.message || 'parada'); reject(e); return; }
         var left = end - Date.now();
-        if (left <= 0) { clearWait(label); resolve(); return; }
+        if (left <= 0) { clearWait(label); finish(); resolve(); return; }
         setTimeout(tick, Math.min(250, left));
       })();
     });
@@ -860,7 +902,8 @@
         // verificable tampoco: un reintento volveria a hacer click.
         // Un error de lectura (D-28) si se reintenta: solo ocurre antes del click.
         var readErr = e instanceof ReadNetError;
-        if (!readErr && (isControlError(e) || e instanceof UnverifiedError || e instanceof UnconfirmedError)) throw e;
+        // La verificacion posterior (D-36) tampoco: ya hubo un click.
+        if (!readErr && (isControlError(e) || e instanceof UnverifiedError || e instanceof UnconfirmedError || e instanceof VerifyError)) throw e;
         if (attempt >= T.maxRetries) {
           // El error de lectura lo registra processQueue al pausar la cola.
           if (!readErr) logError(context, e.message);
@@ -1135,14 +1178,33 @@
   function UnconfirmedError(detail) { this.name = 'UnconfirmedError'; this.message = detail; }
   UnconfirmedError.prototype = Object.create(Error.prototype);
 
+  // Verificacion posterior sin evidencia positiva de "dejada de seguir" (D-36): la cola queda en
+  // pausa por error, sin mas clicks. No se reintenta.
+  function VerifyError(detail) { this.name = 'VerifyError'; this.message = detail; }
+  VerifyError.prototype = Object.create(Error.prototype);
+
+  var VERIFY_AMBIGUOUS = 'No se pudo verificar después de dejar de seguir. Revisar a mano.';
+  var VERIFY_NOFOLLOW = 'No se encontró el botón de seguir en el perfil. Sin evidencia de dejar de seguir.';
+
   var UNVERIFIED_RESUME = 'No se pudo verificar al reanudar. Revisar a mano.';
   var UNVERIFIED_ACTION = 'No se encontró el botón de dejar de seguir en el perfil. Revisar a mano.';
 
   var unfollowPrefixes = C.unfollowAriaPrefixes.map(function (t) { return String(t).toLowerCase(); });
   var confirmLabels = C.confirmUnfollowLabels.map(function (t) { return String(t).trim(); });
   var cancelLabels = C.cancelLabels.map(function (t) { return String(t).trim(); });
+  var followLabels = (C.followLabels || []).map(function (t) { return String(t).trim(); });
 
   function btnText(b) { return (b.textContent || '').trim(); }
+
+  // Botones "Seguir" dentro de main (texto exacto de followLabels). Solo se leen como evidencia:
+  // nunca se hace click en ellos, porque seguirian a la cuenta.
+  function followButtons() {
+    var main = document.querySelector(SEL.main);
+    if (!main) return [];
+    return toArray(main.querySelectorAll(SEL.button)).filter(function (b) {
+      return !b.closest('#' + C.ui.rootId) && followLabels.indexOf(btnText(b)) !== -1;
+    });
+  }
 
   // Botones de dejar de seguir dentro de main: texto exacto de followingLabels y aria-label
   // que empieza con un prefijo de unfollowAriaPrefixes. Devuelve [{ btn, handle }].
@@ -1257,12 +1319,14 @@
     return new Error(msg);
   }
 
-  // Devuelve 'ok' (accion de escritura hecha) o 'mutual' (sin escritura).
+  // Devuelve { result: 'mutual' } (sin escritura) o { result: 'ok', detail, win } solo con
+  // evidencia positiva de que la cuenta se dejo de seguir (D-36). win es la ventana de writeDelay
+  // de la ultima confirmacion: processQueue espera lo que le falte antes de la siguiente cuenta.
   // Lanza UnverifiedError si el perfil cargo sin el boton de dejar de seguir.
   async function unfollowOne(handle) {
     var p = await openProfile(handle);
     // Verificacion previa: la marca "Te sigue" en el perfil la vuelve mutual, sin click.
-    if (p.followsYou) return 'mutual';
+    if (p.followsYou) return { result: 'mutual' };
     if (!p.found && p.others.length) throw mismatchError(handle, p.others);
     if (!p.found) throw new UnverifiedError(UNVERIFIED_ACTION);
 
@@ -1276,12 +1340,47 @@
     // cuenta como escritura y frena como advertencia, igual que antes.
     run.writing = true;
     try {
-      return await clickAndConfirm(handle, trigger);
+      var retries = 0;
+      var win = await clickAndConfirm(handle, trigger);
+      for (;;) {
+        // D-36: la verificacion corre dentro de la espera de writeDelay que empezo con la confirmacion.
+        var v = await verifyAfterUnfollow(handle);
+        if (v.state === 'unfollowed') {
+          logMsg('@' + handle + ': verificado. Evidencia: botón "' + v.label + '" en el perfil y ningún botón de dejar de seguir de @' + handle +
+            '. Clicks de reintento: ' + retries + '.');
+          return { result: 'ok', detail: 'evidencia: followLabels en main, sin disparador de @' + handle + ', reintentos: ' + retries, win: win };
+        }
+        if (v.state === 'ambiguous') {
+          if (v.noFollow) logMsg('@' + handle + ': ' + VERIFY_NOFOLLOW);
+          logMsg('@' + handle + ': verificación sin resultado claro: ' + v.why + '. No se hace ningún click.');
+          throw new VerifyError('@' + handle + ': ' + VERIFY_AMBIGUOUS);
+        }
+        // 'following': el disparador del mismo handle sigue en el perfil.
+        if (retries >= 1) {
+          throw new VerifyError('@' + handle + ': después del reintento la cuenta sigue con el botón "' + followingLabels.join('" o "') +
+            '" de @' + handle + '. No se hacen más clicks.');
+        }
+        logMsg('@' + handle + ': después de confirmar sigue seguida. Evidencia: botón "' + followingLabels.join('" o "') + '" con aria-label "' +
+          C.unfollowAriaPrefixes[0] + handle + '". Se reintenta el click una sola vez, después de la espera.');
+        // Cada click que escribe pasa por la espera de writeDelay antes del siguiente.
+        await finishWriteWindow(win);
+        var again = findTrigger(handle).trigger;
+        if (!again) {
+          logMsg('@' + handle + ': el botón de dejar de seguir ya no está antes del reintento. No se hace ningún click.');
+          throw new VerifyError('@' + handle + ': ' + VERIFY_AMBIGUOUS);
+        }
+        if (isDisabled(again)) throw new WarnError('Botón de dejar de seguir deshabilitado en @' + handle);
+        retries++;
+        logMsg('@' + handle + ': reintento ' + retries + ' de 1 del click de dejar de seguir.');
+        win = await clickAndConfirm(handle, again);
+      }
     } finally {
       run.writing = false;
     }
   }
 
+  // Click en el disparador y en "Dejar de seguir" del dialogo. Espera que el dialogo se cierre.
+  // Devuelve la ventana de writeDelay que arranca con la confirmacion: { start, planned, ch0, hid0 }.
   async function clickAndConfirm(handle, trigger) {
     trigger.click();
     await sleep(rand(T.clickSettle));
@@ -1294,20 +1393,65 @@
     }
     if (isDisabled(d.confirm)) throw new WarnError('Confirmación deshabilitada en @' + handle);
     d.confirm.click();
+    var win = { start: Date.now(), planned: rand(T.writeDelay), ch0: vis.changes, hid0: tabHidden() };
+    run.waitUntil = win.start + win.planned;
+    run.waitLabel = 'Próxima acción';
 
-    // Verificacion posterior: el dialogo se cerro y no queda un "Siguiendo" de esta cuenta.
-    var done = function () { return !confirmDialog() && !findTrigger(handle).trigger; };
+    // El dialogo tiene que cerrarse. Si sigue abierto, no se reintenta (D-25).
     try {
-      await waitFor(done, T.confirmTimeout, 'el cambio de estado en @' + handle);
+      await waitFor(function () { return !confirmDialog(); }, T.confirmTimeout, 'que se cierre el diálogo de confirmación de @' + handle);
     } catch (e) {
-      // Si la advertencia llega despues de que la accion se completo, se registra igual.
-      if (e instanceof WarnError && done()) e.completed = true;
       if (isControlError(e)) throw e;
-      throw new UnconfirmedError('@' + handle + ': después de confirmar en el diálogo, ' + (findTrigger(handle).trigger
-        ? 'la cuenta sigue con el botón "' + followingLabels.join('" o "') + '".'
-        : 'el diálogo de confirmación siguió abierto.'));
+      throw new UnconfirmedError('@' + handle + ': después de confirmar en el diálogo, el diálogo de confirmación siguió abierto.');
     }
-    return 'ok';
+    return win;
+  }
+
+  // D-36: lee el perfil despues de confirmar, sin clicks. 'unfollowed' apenas hay evidencia
+  // positiva: boton de followLabels en main y ningun disparador de handle. Si no aparece en
+  // confirmTimeout, se clasifica lo ultimo que se vio: solo el disparador es 'following';
+  // cualquier otra cosa es 'ambiguous'.
+  async function verifyAfterUnfollow(handle) {
+    var path = route('profile', handle);
+    var at = '@' + handle.toLowerCase();
+    var isHandleText = function (t) { return t.toLowerCase() === at; };
+    var snap = null;
+    var look = function () {
+      var main = document.querySelector(SEL.main);
+      var loaded = samePath(location.pathname, path) && !!(main && findExactText(main, isHandleText));
+      var fb = loaded ? followButtons() : [];
+      snap = { loaded: loaded, follow: fb.length ? btnText(fb[0]) : '', trigger: loaded && !!findTrigger(handle).trigger };
+      return snap.loaded && snap.follow && !snap.trigger;
+    };
+    navigate(path);
+    try {
+      await waitFor(look, T.confirmTimeout, 'la evidencia de dejar de seguir en @' + handle);
+      return { state: 'unfollowed', label: snap.follow };
+    } catch (e) {
+      if (isControlError(e)) throw e;
+    }
+    look();
+    if (!snap.loaded) return { state: 'ambiguous', why: 'el perfil no cargó' };
+    if (snap.trigger && !snap.follow) return { state: 'following' };
+    if (snap.trigger) return { state: 'ambiguous', why: 'aparecen el botón de seguir y el de dejar de seguir' };
+    return { state: 'ambiguous', noFollow: true, why: 'no aparece ni el botón de seguir ni el de dejar de seguir' };
+  }
+
+  // Termina la ventana de writeDelay de una confirmacion: espera lo que falte (nunca la acorta)
+  // y registra la espera completa, con la verificacion adentro.
+  async function finishWriteWindow(win) {
+    var left = win.start + win.planned - Date.now();
+    if (left > 0) await sleep(left, 'Próxima acción', true);
+    clearWait('Próxima acción');
+    var real = Date.now() - win.start;
+    logWait('Próxima acción', win.start, win.planned, real, win.hid0 || tabHidden() || vis.changes !== win.ch0);
+    noteWriteWait(real);
+  }
+
+  // Mediciones del proceso para el tiempo total aproximado (D-37).
+  function noteWriteWait(ms) {
+    run.writeWaits.push(ms);
+    if (run.writeWaits.length > 10) run.writeWaits = run.writeWaits.slice(-10);
   }
 
   // Solo lectura, para la cuenta interrumpida. 'following' solo si aparece el disparador con
@@ -1379,6 +1523,7 @@
       // y se saltaria unfollowOne (bug de 1.0.6).
       var result = null;
       var detail = '';
+      var win = null;
       var inAction = false;
       var wasInterrupted = false;
       try {
@@ -1410,7 +1555,10 @@
           }
         }
         if (!result) {
-          result = await withRetry('Dejar de seguir @' + handle, function () { return unfollowOne(handle); });
+          var r = await withRetry('Dejar de seguir @' + handle, function () { return unfollowOne(handle); });
+          result = r.result;
+          detail = r.detail || '';
+          win = r.win || null;
         }
       } catch (e) {
         // D-28: lectura fallida tras los reintentos. Fue antes de cualquier click, asi que la
@@ -1419,9 +1567,10 @@
           pauseOnReadError(e);
           return;
         }
-        // Parada en medio de una accion (pestana oculta, Detener o advertencia sin
-        // accion completada): queda interrumpida y se revisa al reanudar.
-        if (isControlError(e) && inAction && !(e instanceof WarnError && e.completed)) {
+        // Parada en medio de una accion (pestana oculta, Detener o advertencia): queda
+        // interrumpida y se revisa al reanudar. Desde 1.1.5 una advertencia despues de
+        // confirmar ya no registra ok: falta la evidencia positiva de D-36.
+        if (isControlError(e) && inAction) {
           var why = e instanceof HiddenError || e instanceof StopError ? e.message : 'Advertencia';
           addHistory(handle, 'unfollow', 'interrupted', why);
           q.interrupted = handle;
@@ -1430,24 +1579,19 @@
           throw e;
         }
         if (e instanceof HiddenError) throw e;
-        if (e instanceof WarnError && e.completed) {
-          addHistory(handle, 'unfollow', 'ok');
-          q.items.shift();
-          delete q.interrupted;
-          saveQueue(q, 'cola terminada');
-          markRow(handle);
-          incSession();
-          incDaily();
-          countForCooldown();
-          if (!wasInterrupted) setPState({ unverifiedRun: 0 });
-          logMsg('Dejaste de seguir a @' + handle + '.');
-        }
         if (e instanceof WarnError || e instanceof StopError) throw e;
         if (e instanceof UnverifiedError) {
           result = 'unverified';
           // En una cuenta interrumpida, el disparador ausente despues de la revision se
           // informa como falta de verificacion al reanudar.
           detail = wasInterrupted ? UNVERIFIED_RESUME : e.message;
+        } else if (e instanceof VerifyError) {
+          // D-36: sin evidencia positiva despues del click. Sin mas clicks y sin ok.
+          // La cuenta queda primera en la cola.
+          logError('Dejar de seguir @' + handle, e.message);
+          addHistory(handle, 'unfollow', 'error', e.message);
+          setStatus('paused_error', 'Pausado por error: ' + e.message + ' No se hacen más clicks. Revisá el perfil y apretá Reanudar cola.');
+          return;
         } else if (e instanceof UnconfirmedError) {
           // Sin reintento y sin otro click. La cuenta queda primera en la cola.
           var unconfMsg = 'Pausado por error: ' + e.message + ' No se reintenta ni se vuelve a hacer click. Revisá el perfil y apretá Reanudar cola.';
@@ -1466,6 +1610,9 @@
       // reconcileQueue limpia la cola en la siguiente vuelta. unverified no es estado final:
       // se saca de esta cola, pero una cola nueva la vuelve a incluir.
       addHistory(handle, 'unfollow', result, detail);
+      // R5 de 1.1.5: la linea del ok va antes de saveQueue, que escribe "Cola borrada" si la
+      // cola se vacia.
+      if (result === 'ok') logMsg('Dejaste de seguir a @' + handle + '.');
       q.items.shift();
       delete q.interrupted;
       saveQueue(q, 'cola terminada');
@@ -1483,7 +1630,8 @@
         incSession();
         incDaily();
         ps = countForCooldown();
-        logMsg('Dejaste de seguir a @' + handle + '.');
+        // D-37: contador "Durante unfollow" de la cola actual.
+        setPState({ queueOk: (getPState().queueOk || 0) + 1 });
       } else if (result === 'unverified') {
         logMsg('@' + handle + ': cuenta sin verificar, se salta. Motivo: ' + detail + ' Queda en el historial como unverified y no suma a ningún contador.');
       } else {
@@ -1506,18 +1654,24 @@
 
       if (!pending) break;
 
+      // D-36: la espera de writeDelay arranco con la confirmacion y tiene la verificacion
+      // adentro. Aca corre lo que le falte: nunca termina antes de writeDelay.
+      if (result === 'ok' && win) await finishWriteWindow(win);
+
       if (result === 'ok' && ps.sinceCooldown >= ps.cooldownAt) {
         var cd = rand(T.cooldownDuration);
         setStatus('cooldown', 'Cooldown de ' + fmtTime(cd) + ' después de ' + ps.sinceCooldown + ' acciones.');
+        var cdStart = Date.now();
         await sleep(cd, 'Cooldown');
+        run.cooldowns.push(Date.now() - cdStart);
         ps = setPState({ sinceCooldown: 0, cooldownAt: rand(T.cooldownEvery) });
         logMsg('Cooldown terminado. Próximo cooldown en ' + ps.cooldownAt + ' acciones.');
         setStatus('running', '');
-      }
-      // D-14: la espera base corre despues de cada ok, tambien despues de un cooldown.
-      if (result === 'ok') {
+        // D-14: la espera base corre tambien despues de un cooldown.
+        var baseStart = Date.now();
         await sleep(rand(T.writeDelay), 'Próxima acción');
-      } else {
+        noteWriteWait(Date.now() - baseStart);
+      } else if (result !== 'ok') {
         await sleep(rand(T.readDelay), 'Lectura');
       }
     }
@@ -1538,7 +1692,9 @@
     scanCount: 0,
     scanLabel: '',
     scanTotal: null,
-    me: null
+    me: null,
+    writeWaits: [],       // duraciones reales de las ultimas 10 esperas de writeDelay (D-37)
+    cooldowns: []         // duraciones reales de los cooldowns de este proceso (D-37)
   };
 
   var selected = {};
@@ -1597,6 +1753,8 @@
     run.active = true;
     run.kind = kind;
     run.pause = null;
+    run.writeWaits = [];
+    run.cooldowns = [];
     clearNetFlag();
     net.watching = true;
     setStatus('running', '');
@@ -1657,9 +1815,14 @@
 
   function isHidden() { return pauseOnHidden() && document.visibilityState === 'hidden'; }
 
-  // Al ocultarse la pestana se marca la pausa. La toma guard() antes de la siguiente
-  // lectura o accion. Volver a la pestana no reanuda nada: se reanuda con el boton.
+  // D-35: cada cambio de visibilidad cuenta para el registro de esperas y, con un proceso
+  // activo, queda en el log con la hora.
+  // D-07 (inactivo con behavior.pauseOnHidden en false): al ocultarse la pestana se marca la
+  // pausa. La toma guard() antes de la siguiente lectura o accion. Volver a la pestana no
+  // reanuda nada: se reanuda con el boton.
   function onVisibilityChange() {
+    vis.changes++;
+    if (run.active) logMsg(tabHidden() ? 'Pestaña oculta.' : 'Pestaña visible.');
     if (!isHidden() || !run.active || run.pause) return;
     run.pause = 'hidden';
     logMsg('La pestaña de X quedó oculta durante ' + (run.kind === 'scan' ? 'el escaneo' : 'la cola de acciones') +
@@ -1733,7 +1896,7 @@
     }
     var nq = { mode: mode, items: targets, total: targets.length, createdAt: new Date().toISOString(), source: source };
     saveQueue(nq);
-    setPState({ unverifiedRun: 0 });
+    setPState({ unverifiedRun: 0, queueOk: 0 });
     logMsg('Cola creada: ' + targets.length + ' cuentas, modo ' + MODE_TEXT[mode] + '.' + (partial ? ' ' + partialQueueLabel(nq) +
       '. Sale de un escaneo parcial: terminar el escaneo no la amplía.' : ''));
     startProcess('queue', function () { return processQueue({ resumed: false }); });
@@ -1940,6 +2103,33 @@
     return m + ':' + String(s % 60).padStart(2, '0');
   }
 
+  function fmtHMS(ms) {
+    var s = Math.max(0, Math.round(ms / 1000));
+    var hh = Math.floor(s / 3600);
+    var mm = Math.floor((s % 3600) / 60);
+    return hh + ':' + pad2(mm) + ':' + pad2(s % 60);
+  }
+
+  function mean(list) { return list.reduce(function (a, b) { return a + b; }, 0) / list.length; }
+
+  // D-37: tiempo total aproximado de la cola pendiente. Usa el promedio medido de las ultimas
+  // 10 esperas de writeDelay y de los cooldowns de este proceso. Si falta alguna medicion, usa
+  // el promedio de config.js para esa parte y lo marca "(teórico)".
+  function totalEstimate() {
+    var q = getQueue();
+    if (!(q && q.items && q.items.length)) return '-';
+    var n = q.items.length;
+    var theory = false;
+    var avgWrite;
+    if (run.writeWaits.length) avgWrite = mean(run.writeWaits.slice(-10));
+    else { avgWrite = (T.writeDelay.min + T.writeDelay.max) / 2; theory = true; }
+    var avgCooldown;
+    if (run.cooldowns.length) avgCooldown = mean(run.cooldowns);
+    else { avgCooldown = (T.cooldownDuration.min + T.cooldownDuration.max) / 2; theory = true; }
+    var every = (T.cooldownEvery.min + T.cooldownEvery.max) / 2;
+    return fmtHMS(n * avgWrite + (n / every) * avgCooldown) + (theory ? ' (teórico)' : '');
+  }
+
   function buildUI() {
     var host = h('div', { id: C.ui.rootId });
     host.style.cssText = 'position:fixed;top:0;right:0;z-index:' + C.ui.zIndex + ';';
@@ -1950,7 +2140,9 @@
     ui.session = h('b');
     ui.daily = h('b');
     ui.nextPause = h('b');
-    ui.waitLine = h('div', { 'class': 'waitln', style: 'padding:6px 12px;border-top:1px solid #16263F' });
+    ui.wait = h('span', { 'class': 'waitv' });
+    ui.total = h('span', { 'class': 'totalv' });
+    ui.waitLine = h('div', { 'class': 'waitln', style: 'padding:6px 12px;border-top:1px solid #16263F;display:flex;flex-wrap:wrap;gap:4px 16px' }, [ui.wait, ui.total]);
     ui.reason = h('div', { 'class': 'muted full' });
     ui.hiddenNote = h('div', { 'class': 'muted full' });
     ui.pf = h('div', { 'class': 'full' });
@@ -1974,6 +2166,8 @@
     ui.btnResume = h('button', { 'class': 'b', text: 'Reanudar cola', on: { click: function (ev) { resumeQueue(ev); } } });
     ui.btnDiscard = h('button', { 'class': 'b', text: 'Descartar cola', on: { click: discardQueue } });
     ui.queueInfo = h('span', { 'class': 'muted' });
+    ui.unfollowCount = h('div', { 'class': 'muted cnt-unfollow', style: 'width:100%' });
+    ui.scanCount = h('div', { 'class': 'muted cnt-scan', style: 'width:100%' });
     ui.discardMsg = h('div', { 'class': 'muted', style: 'width:100%' });
 
     ui.capsInfo = h('div', { 'class': 'muted', style: 'margin-top:8px' });
@@ -2012,7 +2206,7 @@
       ui.listNote,
       ui.list,
       h('div', { 'class': 'sec' }, [ui.btnAll, ui.btnSel, ui.btnExc, ui.replaceMsg]),
-      h('div', { 'class': 'sec row' }, [ui.btnStop, ui.btnResume, ui.btnDiscard, ui.queueInfo, ui.discardMsg]),
+      h('div', { 'class': 'sec row' }, [ui.btnStop, ui.btnResume, ui.btnDiscard, ui.queueInfo, ui.unfollowCount, ui.scanCount, ui.discardMsg]),
       h('div', { 'class': 'sec' }, [
         h('details', null, [
           h('summary', { text: 'Topes' }),
@@ -2114,7 +2308,8 @@
     ui.capsInfo.textContent = 'Sesión: ' + getSessionCount() + '. Hoy: ' + getDaily().count + '. Sin tope: la cola no se frena por cantidad. ' +
       'Referencia anterior: ' + C.limits.perSession + ' por sesión y ' + C.limits.perDay + ' por día.';
     ui.nextPause.textContent = ps.cooldownAt ? Math.max(0, ps.cooldownAt - (ps.sinceCooldown || 0)) + ' acciones' : '-';
-    ui.waitLine.textContent = run.waitUntil ? run.waitLabel + ' ' + fmtTime(run.waitUntil - Date.now()) : '-';
+    ui.wait.textContent = run.waitUntil ? run.waitLabel + ' ' + fmtTime(run.waitUntil - Date.now()) : '-';
+    ui.total.textContent = 'Tiempo total aprox.: ' + totalEstimate();
 
     var scan = getScan();
     var scanning = run.active && run.kind === 'scan';
@@ -2166,6 +2361,10 @@
     ui.queueInfo.textContent = !(q && q.items.length) ? '' : q.source && q.source.partial
       ? partialQueueLabel(q) + ' (' + q.items.length + ' pendientes)'
       : 'Cola: ' + q.items.length + ' pendientes';
+    // D-37: contadores, siempre visibles aunque sean 0.
+    ui.unfollowCount.textContent = 'Durante unfollow: ' + (ps.queueOk || 0) + ' cuentas dejadas de seguir.';
+    var scanned = scanning && run.scanCount ? run.scanCount : (scan ? scan.followingCount || 0 : 0);
+    ui.scanCount.textContent = 'Durante escaneo: ' + scanned + ' cuentas escaneadas.';
 
     var busy = run.active;
     var blocked = !(pf && pf.ok);

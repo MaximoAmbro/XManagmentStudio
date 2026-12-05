@@ -1,0 +1,58 @@
+PASS Handle distinto: no hay click
+PASS Handle distinto: error registrado y cola en pausa
+PASS Mutual: se registra mutual sin click y sigue
+PASS Acción ok: diálogo confirmado y verificación posterior sin botón Seguir
+PASS Modo todos: non-mutuals sin estado final
+PASS Modo seleccionados: solo b2 y d4
+PASS Modo todos menos seleccionados: c3 y e5
+PASS Escaneo sin verificar: los tres modos deshabilitados
+PASS Sin doble confirmación: no hay botón de confirmar cola
+PASS Cooldown 1: después de 5 a 10 ok (6), duración de 1 a 5 min (267 s)
+PASS Cooldown 2: después de 5 a 10 ok (10), duración de 1 a 5 min (159 s)
+PASS Cooldown 3: después de 5 a 10 ok (10), duración de 1 a 5 min (223 s)
+PASS Cooldown: se vuelve a sortear entre 5 y 10 y la cola sigue
+PASS Sin pausa larga: ni en config ni en el log
+PASS Topes: no detienen la cola aunque se pase el número anterior
+PASS Topes: el panel muestra "Sesión: 28" y "Hoy: 153"
+PASS Selección: se conserva entre pausa y reanudación
+PASS Selección: se borra al recargar
+PASS Sin verificar al reanudar: unverified con el detalle pedido, sin click
+PASS Sin verificar al reanudar: no suma a sesión, día ni cooldown
+PASS Sin verificar al reanudar: la cola sigue con las siguientes
+PASS Sin verificar al reanudar: línea de log con hora, handle y motivo
+PASS Reanudar nunca inicia un escaneo
+PASS Lista: la cuenta sin verificar no queda tachada
+PASS Cola nueva: incluye la cuenta unverified
+PASS Sin disparador en una acción normal: unverified sin reintentos y la cola sigue
+PASS Diálogo: queda abierto tras la pausa
+PASS Diálogo con Cancelar y cuenta todavía seguida: acción completa, dos clicks en el disparador y ok recién al final
+PASS Diálogo: al iniciar una cola nueva no se revisa
+PASS Corte: tres unverified seguidas pausan la cola con el estado y el mensaje pedidos
+PASS Corte: ningún click en la cuarta y queda primera en la cola
+PASS Corte: línea de log con hora y motivo
+PASS Corte: no cuenta para el cooldown
+PASS Corte: Reanudar sigue con la siguiente y el contador arranca de 0
+PASS Contador: u, u, ok, u no pausa la cola
+PASS Contador: mutual vuelve el contador a 0
+PASS Interrumpida unverified: no suma al contador
+PASS Interrumpida ok: no vuelve el contador a 0
+PASS Diálogo sin Cancelar: pausa por error, sin clicks ni navegación
+PASS Diálogo sin Cancelar: detalle en xms.errors y línea de log con hora
+PASS Diálogo cancelado y disparador ausente: unverified con el detalle pedido, nunca ok
+PASS Informe existe con las secciones de CAMBIO-1.0.8.md
+PASS Función unfollowTriggers: existe y se usa
+PASS Función findTrigger: existe y se usa
+PASS Función confirmDialog: existe y se usa
+PASS Función cancelDialog: existe y se usa
+PASS Función openProfile: existe y se usa
+PASS Función unfollowOne: existe y se usa
+PASS Función readFollowState: existe y se usa
+PASS Sin data-testid en el flujo de dejar de seguir
+PASS Ningún tope frena la cola
+PASS Versión 1.1.0 en index.html, README.md y encabezado, sin 1.1.1 ni Esc
+PASS D-14: después del cooldown también corre la espera base
+PASS Versión 1.1.0 en config.js
+PASS Esc: nunca se dispara un keydown de Escape en ninguna prueba
+PASS Esc: el código no lo menciona
+
+56 de 56 pasan.

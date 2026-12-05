@@ -7,7 +7,7 @@
  * Tiempos en milisegundos salvo que el nombre diga otra cosa.
  */
 window.XMS_CONFIG = {
-  version: '1.1.4',
+  version: '1.1.5',
 
   // Ritmo y pausas
   timing: {
@@ -26,7 +26,8 @@ window.XMS_CONFIG = {
 
   // Comportamiento del proceso
   behavior: {
-    pauseOnHidden: true      // pausa el escaneo o la cola si la pestana de X queda oculta
+    pauseOnHidden: false     // true: pausa el escaneo o la cola si la pestana de X queda oculta (D-07).
+                             // false desde 1.1.5 (D-35): el proceso sigue en segundo plano
   },
 
   // Referencia informativa. No frena la cola: desde 1.1.0 no hay tope por sesion ni por dia.
@@ -90,6 +91,10 @@ window.XMS_CONFIG = {
   // y aria-label que empieza con uno de estos prefijos, seguido del handle. Solo el prefijo en
   // espanol esta verificado. Se compara sin distinguir mayusculas.
   unfollowAriaPrefixes: ['Dejar de seguir a @'],
+
+  // Texto exacto del boton "Seguir" del perfil, dentro de main, sin aria-label (D-36). Solo se lee
+  // como evidencia de que la cuenta se dejo de seguir. Nunca se hace click en el. Sin verificar en x.com.
+  followLabels: ['Seguir', 'Follow'],
 
   // Texto exacto del boton de confirmacion dentro del dialogo.
   confirmUnfollowLabels: ['Dejar de seguir', 'Unfollow'],

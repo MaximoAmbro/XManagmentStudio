@@ -2,15 +2,25 @@
 
 Herramienta para revisar y dejar de seguir, en X, las cuentas que no te siguen de vuelta. Corre desde tu propia sesión en x.com mediante un bookmarklet. No usa la API de X, tokens ni credenciales.
 
-Versión actual: 1.1.4. Cubre el Módulo 1, Mi cuenta.
+Versión actual: 1.1.5. Cubre el Módulo 1, Mi cuenta.
 
-Estado: la 1.1.0 fue la primera versión con la lógica de dejar de seguir funcionando de punta a punta, y la 1.1.1, la 1.1.2, la 1.1.3 y la 1.1.4 son parches sobre ella. La prueba real de la 1.1.0 se hace con la 1.1.4 instalada. La versión 1.0 quedó cerrada con la 1.0.6, y la 1.0.7 y la 1.0.8 fueron parches.
+Estado: la 1.1.0 fue la primera versión con la lógica de dejar de seguir funcionando de punta a punta, y la 1.1.1, la 1.1.2, la 1.1.3, la 1.1.4 y la 1.1.5 son parches sobre ella. La prueba real de la 1.1.0 se hace con la 1.1.5 instalada. La versión 1.0 quedó cerrada con la 1.0.6, y la 1.0.7 y la 1.0.8 fueron parches.
 
 ## Acceso
 
 Página principal: https://maximoambro.github.io/XManagmentStudio/
 
-La versión 1.1.4 tiene acceso abierto. Cualquiera puede instalar el bookmarklet desde esa página.
+La versión 1.1.5 tiene acceso abierto. Cualquiera puede instalar el bookmarklet desde esa página.
+
+### Cambios en 1.1.5
+
+Parche sobre la 1.1.4. Si tenías el marcador de la 1.1.4, borralo y arrastrá el nuevo.
+
+- **El escaneo y la cola siguen con la pestaña oculta.** `behavior.pauseOnHidden` pasa a `false`: salir de la pestaña de X ya no pausa el proceso ni impide arrancarlo. "Detener" funciona igual. Con un proceso activo, cada cambio de visibilidad queda en el log con la hora ("Pestaña oculta." o "Pestaña visible."). Cada espera con nombre ("Próxima acción", "Cooldown", "Lectura", "Reintento" y las del escaneo) deja una línea con la hora de inicio, la duración planeada, la duración real y si la pestaña estuvo oculta. Si una vuelta del temporizador tarda más de 1,5 segundos con la pestaña visible, o más de 65 segundos con la pestaña oculta, el log dice "Retraso de temporizador" con el valor medido. Sirve para medir cuánto frena el navegador los tiempos en segundo plano.
+- **Verificación después de cada "dejar de seguir".** Después de confirmar en el diálogo, el script lee el perfil dentro de la espera entre acciones, sin tocar nada. La cuenta queda `ok` solo si aparece el botón "Seguir" (o "Follow") y ya no está el botón "Siguiendo" de esa cuenta. El historial guarda la evidencia. Si la cuenta sigue con su botón "Siguiendo", el script reintenta el click una sola vez, después de la espera. Si sigue seguida otra vez, o si el perfil no muestra ni un botón ni el otro, la cola queda en "Pausado (error)" sin más clicks y con la cuenta primera en la cola. El script nunca toca el botón "Seguir". El texto de ese botón no está verificado en x.com: si no coincide, la primera cuenta pausa la cola con "No se encontró el botón de seguir en el perfil. Sin evidencia de dejar de seguir.".
+- **Tiempo total aproximado.** Al lado del contador de la próxima espera, "Tiempo total aprox.: h:mm:ss" estima lo que falta para la cola pendiente con el promedio medido de las últimas 10 esperas entre acciones y de los cooldowns del proceso en curso. Sin mediciones usa los valores de `config.js` y dice "(teórico)". Sin cola muestra "-".
+- **Contadores junto a la cola.** "Durante unfollow: X cuentas dejadas de seguir." cuenta los `ok` de la cola actual. "Durante escaneo: Y cuentas escaneadas." muestra las cuentas leídas del escaneo guardado o del que está en curso.
+- **Orden del log al terminar la cola.** "Dejaste de seguir a @cuenta." aparece antes de "Cola borrada: cola terminada.".
 
 ### Cambios en 1.1.4
 
@@ -192,9 +202,9 @@ y abrí `http://localhost:8000`.
 
 1. Entrá a x.com con tu sesión iniciada.
 2. Hacé clic en el marcador. Se abre un panel a la derecha con el chequeo de sesión. Si dice "Sesión detectada: @tuusuario.", podés seguir. Si muestra otro mensaje, resolvé lo que indica; los botones quedan bloqueados hasta entonces.
-3. Tocá "Escanear following". El script abre tu perfil para leer el contador "Siguiendo", recorre `/{usuario}/following` una vez con desplazamiento automático hasta el final y al terminar vuelve a tu perfil para leer el contador otra vez. No lee la lista de followers. Dejá la pestaña abierta y visible. El panel muestra "No seguidores hasta ahora: N (leídas X de Y)" mientras avanza, y la lista se va completando al final de cada ronda. Todo es provisional hasta que el escaneo termina: una marca "Te sigue" que aparece tarde puede bajar el número.
+3. Tocá "Escanear following". El script abre tu perfil para leer el contador "Siguiendo", recorre `/{usuario}/following` una vez con desplazamiento automático hasta el final y al terminar vuelve a tu perfil para leer el contador otra vez. No lee la lista de followers. Dejá la pestaña abierta. Desde la 1.1.5 el escaneo sigue aunque la pestaña quede oculta, pero el navegador puede frenar los tiempos y X puede no dibujar la lista en segundo plano (ver Limitaciones). El panel muestra "No seguidores hasta ahora: N (leídas X de Y)" mientras avanza, y la lista se va completando al final de cada ronda. Todo es provisional hasta que el escaneo termina: una marca "Te sigue" que aparece tarde puede bajar el número.
 
-   Si salís de la pestaña o tocás "Detener", el escaneo se pausa y queda guardado como parcial. Para seguir, volvé a la pestaña y tocá "Reanudar escaneo". El script vuelve a leer el contador de Siguiendo: si es igual al del inicio, sigue desde las cuentas ya leídas; si cambió, te pregunta antes de seguir. "Escanear following" siempre arranca de cero.
+   Si tocás "Detener", el escaneo se pausa y queda guardado como parcial. Para seguir, tocá "Reanudar escaneo". El script vuelve a leer el contador de Siguiendo: si es igual al del inicio, sigue desde las cuentas ya leídas; si cambió, te pregunta antes de seguir. "Escanear following" siempre arranca de cero.
 4. Al terminar, el panel muestra los non-mutuals: cuentas que seguís y que no tienen la marca "Te sigue". Debajo aparece si el escaneo quedó verificado o el motivo por el que no. Sin verificación, las acciones no se habilitan, salvo con un escaneo parcial (ver abajo).
 5. Marcá cuentas con los checkboxes. Hay botones para seleccionar y deseleccionar todo, y un contador de seleccionadas.
 6. Elegí una acción:
@@ -202,13 +212,13 @@ y abrí `http://localhost:8000`.
    - Dejar de seguir a los seleccionados.
    - Dejar de seguir a todos menos los seleccionados.
 
-El botón de la acción es la única confirmación. Al tocarlo, se arma la cola y arranca. Si ya hay una cola con cuentas pendientes, el primer toque pide confirmación en el panel y el botón pasa a "Confirmar": el segundo toque, dentro de 8 segundos, borra la cola anterior y crea la nueva. Dejá la pestaña de X visible mientras corre. Si salís, la cola se pausa y queda guardada. Para seguir, volvé a la pestaña y apretá "Reanudar cola".
+El botón de la acción es la única confirmación. Al tocarlo, se arma la cola y arranca. Si ya hay una cola con cuentas pendientes, el primer toque pide confirmación en el panel y el botón pasa a "Confirmar": el segundo toque, dentro de 8 segundos, borra la cola anterior y crea la nueva. Desde la 1.1.5 la cola sigue aunque la pestaña de X quede oculta. Si la pausás, queda guardada. Para seguir, apretá "Reanudar cola".
 
 Con un escaneo parcial guardado también se puede crear una cola, desde la 1.1.3. Incluye solo las non-mutuals leídas hasta la pausa y el panel la muestra como "Cola parcial: N de M" (N cuentas en la cola, M el contador de Siguiendo del perfil). Es provisional como la lista: el chequeo en el perfil antes de cada acción vuelve a revisar la marca "Te sigue". Si el parcial no tiene ninguna non-mutual leída, la cola no se crea. Terminar el escaneo después no amplía la cola: para incluir el resto, creá otra.
 
-Cualquier parada pausa la cola y la deja guardada: "Detener", la pestaña oculta, un error o una advertencia. La cola solo se borra con "Descartar cola", al confirmar una cola nueva o cuando no le quedan cuentas.
+Cualquier parada pausa la cola y la deja guardada: "Detener", un error o una advertencia. La cola solo se borra con "Descartar cola", al confirmar una cola nueva o cuando no le quedan cuentas.
 
-Para cada cuenta, el script abre su perfil y confirma que muestra "@cuenta". Si aparece la marca "Te sigue", la registra como `mutual` y no toca nada. Si no, busca el botón "Siguiendo" cuyo `aria-label` dice "Dejar de seguir a @cuenta", lo toca y confirma en el diálogo con "Dejar de seguir". Si el botón nombra a otra cuenta, no hace click y registra el error. Si el perfil no muestra el botón, la cuenta se salta como `unverified`. Después de 3 cuentas seguidas en esa situación, la cola se pausa con el estado "Pausado (sin botón de dejar de seguir)".
+Para cada cuenta, el script abre su perfil y confirma que muestra "@cuenta". Si aparece la marca "Te sigue", la registra como `mutual` y no toca nada. Si no, busca el botón "Siguiendo" cuyo `aria-label` dice "Dejar de seguir a @cuenta", lo toca y confirma en el diálogo con "Dejar de seguir". Después, durante la espera entre acciones, revisa el perfil: registra `ok` solo si aparece el botón "Seguir" y ya no está el "Siguiendo" de esa cuenta. Si sigue el "Siguiendo", reintenta el click una vez; si sigue otra vez, o si no hay evidencia clara, pausa la cola por error. Si el botón nombra a otra cuenta, no hace click y registra el error. Si el perfil no muestra el botón, la cuenta se salta como `unverified`. Después de 3 cuentas seguidas en esa situación, la cola se pausa con el estado "Pausado (sin botón de dejar de seguir)".
 
 Cada 5 a 15 acciones `ok` hay un cooldown de 1 a 5 minutos, con su línea en el log. No hay tope: la cola sigue hasta terminar, salvo que la pauses, que X muestre una advertencia o que salte el corte de seguridad de 3 cuentas seguidas sin botón de dejar de seguir.
 
@@ -219,13 +229,15 @@ Cada 5 a 15 acciones `ok` hay un cooldown de 1 a 5 minutos, con su línea en el 
 - Hoy: acciones `ok` del día. Se reinicia con la fecha local. Solo informa.
 - Cooldown en: acciones `ok` que faltan para el próximo cooldown.
 
-Encima del botón "Copiar log" hay un contador con el tiempo restante de la espera en curso, por ejemplo "Próxima acción 0:42" o "Cooldown 3:10". Sin espera muestra "-". Desde la 1.1.4 reemplaza a la fila "Espera" de la barra de estado.
+Encima del botón "Copiar log" hay un contador con el tiempo restante de la espera en curso, por ejemplo "Próxima acción 0:42" o "Cooldown 3:10". Sin espera muestra "-". Desde la 1.1.4 reemplaza a la fila "Espera" de la barra de estado. Desde la 1.1.5, al lado está "Tiempo total aprox.: h:mm:ss", la estimación del tiempo que falta para la cola pendiente.
+
+Junto a "Cola: N pendientes" están, desde la 1.1.5, "Durante unfollow: X cuentas dejadas de seguir." (los `ok` de la cola actual) y "Durante escaneo: Y cuentas escaneadas." (las cuentas leídas del escaneo guardado o en curso). Se muestran siempre, aunque sean 0.
 
 ### Botones de control
 
 - Detener: pausa el proceso en curso. Es el único botón que escribe "Detenido por el usuario". En una cola, la deja guardada y el estado pasa a "Pausado (detenido por el usuario)". En un escaneo, guarda el escaneo parcial para seguir con "Reanudar escaneo".
 - Reanudar escaneo: sigue un escaneo parcial. Se habilita con un escaneo parcial guardado, la sesión detectada y ningún proceso activo. Antes de seguir vuelve a leer el contador de Siguiendo. Si cambió desde la pausa, no sigue: el panel pregunta y el botón pasa a "Reanudar escaneo (continuar igual)". Tocarlo otra vez continúa con las cuentas ya leídas; "Escanear following" arranca de cero. Al terminar, la verificación es la misma que la de un escaneo sin pausas.
-- Reanudar cola: retoma la cola guardada desde la cuenta pendiente. Se habilita siempre que haya una cola guardada y ningún proceso activo, venga de "Detener", de la pestaña oculta, de un error o de una advertencia. Volver a la pestaña no reanuda nada por sí solo. Nunca inicia un escaneo. Desde la 1.1.2 valida que la sesión sea de la cuenta del escaneo del que salió la cola; un escaneo parcial guardado después no la bloquea.
+- Reanudar cola: retoma la cola guardada desde la cuenta pendiente. Se habilita siempre que haya una cola guardada y ningún proceso activo, venga de "Detener", de un error o de una advertencia. Volver a la pestaña no reanuda nada por sí solo. Nunca inicia un escaneo. Desde la 1.1.2 valida que la sesión sea de la cuenta del escaneo del que salió la cola; un escaneo parcial guardado después no la bloquea.
 - Descartar cola: borra la cola pendiente. El primer toque pide confirmación en el panel ("Confirmar descarte"). El historial no se toca.
 
 ## Cómo funciona
@@ -275,7 +287,7 @@ Todo se guarda en el `localStorage` de x.com:
 
 El contador de sesión va en `sessionStorage`. Se reinicia al abrir una pestaña nueva, no al recargar.
 
-Una cuenta registrada como hecha en el historial (`ok` o `mutual`) no se vuelve a procesar. Una cuenta `unverified` se saca solo de la cola en curso: una cola nueva la vuelve a incluir. Cada operación fallida se reintenta hasta 2 veces con espera creciente (15 y 30 segundos). Si sigue fallando, el proceso se pausa y el error queda registrado. La cuenta queda primera en la cola. Desde la 1.1.1 hay una excepción: si el diálogo de confirmación no aparece después del click, o si la cuenta sigue con "Siguiendo" después de confirmar, no se reintenta y la cola se pausa por error en el acto.
+Una cuenta registrada como hecha en el historial (`ok` o `mutual`) no se vuelve a procesar. Una cuenta `unverified` se saca solo de la cola en curso: una cola nueva la vuelve a incluir. Cada operación fallida se reintenta hasta 2 veces con espera creciente (15 y 30 segundos). Si sigue fallando, el proceso se pausa y el error queda registrado. La cuenta queda primera en la cola. Desde la 1.1.1 hay una excepción: si el diálogo de confirmación no aparece después del click, o si sigue abierto después de confirmar, no se reintenta y la cola se pausa por error en el acto. Desde la 1.1.5, si después de confirmar la cuenta sigue con "Siguiendo", el click se reintenta una sola vez (ver "Cambios en 1.1.5").
 
 El historial se escribe antes de sacar la cuenta de la cola. Si algo corta entre los dos pasos, la cola se limpia contra el historial en la siguiente vuelta.
 
@@ -290,7 +302,8 @@ El historial se escribe antes de sacar la cuenta de la cola. Si algo corta entre
 - etiquetas del enlace al perfil propio (`profileLabels`), de la marca "Te sigue" (`followsYouLabels`), del botón "Siguiendo" de cada fila (`followingLabels`) y rutas que nunca son un usuario (`reservedPaths`);
 - rangos de pausas, reintentos y tiempos de espera;
 - referencia de topes, solo para mostrar;
-- etiquetas del botón de dejar de seguir (`unfollowAriaPrefixes`), de la confirmación (`confirmUnfollowLabels`) y de cancelar (`cancelLabels`);
+- etiquetas del botón de dejar de seguir (`unfollowAriaPrefixes`), de la confirmación (`confirmUnfollowLabels`), de cancelar (`cancelLabels`) y del botón "Seguir" que se lee como evidencia después de dejar de seguir (`followLabels`);
+- pausa por pestaña oculta (`behavior.pauseOnHidden`), en `false` desde la 1.1.5;
 - claves de almacenamiento.
 
 Cuando X cambia su interfaz, lo normal es que solo haya que tocar los selectores.
@@ -306,7 +319,8 @@ Cuando X cambia su interfaz, lo normal es que solo haya que tocar los selectores
 
 ## Limitaciones conocidas
 
-- El proceso no corre en segundo plano. Con la pestaña de X oculta, el navegador frena los temporizadores y X no dibuja las filas que no están a la vista, así que el script pausa el escaneo o la cola. El escaneo se reanuda a mano con "Reanudar escaneo" y la cola con "Reanudar cola".
+- Desde la 1.1.5 el proceso sigue con la pestaña de X oculta, pero el navegador puede frenar los temporizadores (en Chrome, hasta una vuelta por minuto después de un rato oculta) y X puede no dibujar las filas de la lista en segundo plano. Las esperas pueden durar más de lo planeado y el escaneo puede tardar más o quedar sin verificar. El log registra cada espera y cada "Retraso de temporizador" para medirlo. Con `behavior.pauseOnHidden` en `true` vuelve la pausa por pestaña oculta de la 1.0.6.
+- El botón "Seguir" (`followLabels`) que confirma que una cuenta se dejó de seguir no está verificado en x.com. Si no coincide, ninguna cuenta queda `ok` y la primera pausa la cola.
 - Si la ventana es muy angosta, X esconde el enlace al perfil y el chequeo de sesión falla. Agrandá la ventana.
 - Los `aria-label` dependen del idioma de la interfaz de X. Si usás un idioma distinto de español o inglés, agregá la etiqueta del enlace al perfil en `profileLabels`.
 - El prefijo del `aria-label` del botón de dejar de seguir solo está verificado en español ("Dejar de seguir a @"). Con la interfaz en otro idioma, el botón no se encuentra y las cuentas se saltan como `unverified`, sin clicks. Al tercer caso seguido la cola se pausa.
@@ -329,7 +343,7 @@ La versión 1.0 (Módulo 1, Mi cuenta: escaneo de following, non-mutuals y accio
 
 | Versión | Alcance |
 |---|---|
-| 1.1 | Lógica de dejar de seguir. Cerrada con la 1.1.0, con los parches 1.1.1, 1.1.2, 1.1.3 y 1.1.4. |
+| 1.1 | Lógica de dejar de seguir. Cerrada con la 1.1.0, con los parches 1.1.1, 1.1.2, 1.1.3, 1.1.4 y 1.1.5. |
 | 1.2 | Scrapear otra cuenta: followers de un @usuario. |
 | 1.3 | Interacciones directas (likes, retweets y citas de un tweet propio) y lógica de seguir. |
 | 2.0 | Traducción a español, inglés, portugués, turco, indonesio, árabe (con soporte RTL) e hindi. |

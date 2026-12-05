@@ -1,0 +1,145 @@
+PASS Handle distinto: no hay click
+PASS Handle distinto: error registrado y cola en pausa
+PASS Mutual: se registra mutual sin click y sigue
+PASS Acción ok: diálogo confirmado y verificación posterior sin botón Seguir
+PASS Modo todos: non-mutuals sin estado final
+PASS Modo seleccionados: solo b2 y d4
+PASS Modo todos menos seleccionados: c3 y e5
+PASS Escaneo sin verificar: los tres modos deshabilitados
+PASS Sin doble confirmación: no hay botón de confirmar cola
+PASS Cooldown 1: después de 5 a 15 ok (12), duración de 1 a 5 min (68 s)
+PASS Cooldown 2: después de 5 a 15 ok (14), duración de 1 a 5 min (224 s)
+PASS Cooldown 3: después de 5 a 15 ok (14), duración de 1 a 5 min (146 s)
+PASS Cooldown: se vuelve a sortear entre 5 y 15 y la cola sigue
+PASS Sin pausa larga: ni en config ni en el log
+PASS Topes: no detienen la cola aunque se pase el número anterior
+PASS Topes: el panel muestra "Sesión: 28" y "Hoy: 153"
+PASS Selección: se conserva entre pausa y reanudación
+PASS Selección: se borra al recargar
+PASS Sin verificar al reanudar: unverified con el detalle pedido, sin click
+PASS Sin verificar al reanudar: no suma a sesión, día ni cooldown
+PASS Sin verificar al reanudar: la cola sigue con las siguientes
+PASS Sin verificar al reanudar: línea de log con hora, handle y motivo
+PASS Reanudar nunca inicia un escaneo
+PASS Lista: la cuenta sin verificar no queda tachada
+PASS Cola nueva: incluye la cuenta unverified
+PASS Sin disparador en una acción normal: unverified sin reintentos y la cola sigue
+PASS Diálogo: queda abierto tras la pausa
+PASS Diálogo con Cancelar y cuenta todavía seguida: acción completa, dos clicks en el disparador y ok recién al final
+PASS Diálogo: al iniciar una cola nueva no se revisa
+PASS Corte: tres unverified seguidas pausan la cola con el estado y el mensaje pedidos
+PASS Corte: ningún click en la cuarta y queda primera en la cola
+PASS Corte: línea de log con hora y motivo
+PASS Corte: no cuenta para el cooldown
+PASS Corte: Reanudar sigue con la siguiente y el contador arranca de 0
+PASS Contador: u, u, ok, u no pausa la cola
+PASS Contador: mutual vuelve el contador a 0
+PASS Interrumpida unverified: no suma al contador
+PASS Interrumpida ok: no vuelve el contador a 0
+PASS Diálogo sin Cancelar: pausa por error, sin clicks ni navegación
+PASS Diálogo sin Cancelar: detalle en xms.errors y línea de log con hora
+PASS Diálogo cancelado y disparador ausente: unverified con el detalle pedido, nunca ok
+PASS D-14: después del cooldown corre la espera base (1101 ms; cooldown 50 + base 500)
+PASS D-14: mutual y unverified no esperan la base (7 ms, 17 ms)
+PASS D-24: tercera unverified como última de la cola deja paused_error con el mensaje del corte
+PASS D-24: línea de log del corte con hora, sin "Cola terminada."
+PASS D-24: el contador queda en 0
+PASS D-24: dos unverified al final no cortan
+PASS D-25: diálogo ausente, un solo click en el disparador y ninguno en r2
+PASS D-25: diálogo ausente deja paused_error con la cuenta y el paso, no ok
+PASS V5: sigue seguida dos veces: dos clicks como máximo, dos confirmaciones, paused_error sin ok
+PASS N1: primer toque con cola de 5 pendientes no la reemplaza y pide confirmación
+PASS N1: sin confirmar en 8 s se cancela y la cola sigue igual
+PASS N1: con confirmación se borra la anterior con su línea de log y se crea la nueva
+PASS N1: el borrado se registra antes de la creación
+PASS D-11: Detener conserva la cola con las pendientes
+PASS N1b: la cola nueva guarda la referencia del escaneo de origen
+PASS N1b: Reanudar después de Detener no pide confirmación
+PASS N2: con escaneo parcial guardado, Reanudar cola procesa las pendientes
+PASS N2: el escaneo parcial queda intacto
+PASS N2b: cola de otra cuenta no se reanuda
+PASS N2c: cola sin referencia y escaneo parcial: bloquea como en la 1.1.1
+PASS N2c: cola sin referencia y escaneo verificado: reanuda
+PASS N3: config.js writeDelay = 10000 a 50000; cooldown y lectura sin cambios
+PASS N3: esperas medidas entre 10 y 50 s (25, 49, 39, 35, 18, 35, 48, 14, 31, 21, 28, 15)
+PASS Textos: el código y el panel no dicen "35 a 85"
+PASS P1: con escaneo parcial los tres modos están habilitados
+PASS P1: se crea "Cola parcial: 4 de 60" con source.partial y source.total
+PASS P1: línea de log "Cola creada" con el rótulo
+PASS P1: terminar el escaneo después no amplía la cola (pb,pc,pd)
+PASS P1b: modo seleccionados sin selección en un parcial: "No hay cuentas para procesar"
+PASS P1b: primer toque pide confirmación y no toca la cola
+PASS P1b: confirmar reemplaza la cola por la parcial
+PASS P2: parcial sin non-mutuals: se rechaza con el mensaje y sin cola
+PASS P2: escaneo completo sin verificar: los modos siguen deshabilitados
+PASS P3: dos reintentos
+PASS P3: paused_error con el mensaje de D-28 y línea de log
+PASS P3: entrada en xms.errors
+PASS P3: c2 queda primera, sin ok, sin marca y sin contador
+PASS P3: sin advertencia de detención
+PASS P3: Reanudar cola continúa con c2
+PASS P3b: un reintento con éxito, la cola sigue
+PASS P3c: revisión de interrumpida: reintentos, paused_error, sin unverified y la marca se conserva
+PASS P4: 429 durante una escritura: stopped_warning, sin reintento
+PASS P4: error de red en un POST: stopped_warning como antes
+PASS P4: GET fallido después del click: advertencia, sin reintento ni segundo click
+PASS P4: 429 en una lectura: stopped_warning como antes
+PASS P5: esperas, cooldown y reintentos sin cambios; pauseOnHidden en false (D-35)
+PASS Q1: 10000 sorteos de rand(cooldownEvery) entre 5 y 15, con 5 y 15 presentes (5: 874, 15: 927, fuera de rango: 0)
+PASS Q2: la fila "Espera" ya no existe en el panel
+PASS Q2: el contador está en su propia fila, justo encima de la fila de "Copiar log"
+PASS Q2: sin espera el contador muestra "-"
+PASS Q2: durante la espera de writeDelay muestra "Próxima acción m:ss" (Próxima acción 0:05)
+PASS Q2: sin espera vuelve a "-"
+Not implemented: navigation to another Document
+PASS S1: escaneo con error de red en GET: reintento de red y escaneo verificado
+Not implemented: navigation to another Document
+PASS S1: escaneo con error de red en POST: reintento de red y escaneo verificado
+Not implemented: navigation to another Document
+PASS S1: 429 durante el escaneo sigue deteniendo como advertencia y deja el parcial
+PASS S1: desde el parcial real del escaneo se crea "Cola parcial: 11 de 30"
+PASS CAMBIOS/1.1/1.1.1/CAMBIOS/CAMBIO-1.1.1.md existe
+PASS CAMBIO-1.1.0.md tiene la nota de corrección al inicio
+PASS Esc: nunca se dispara un keydown de Escape en ninguna prueba
+PASS Esc: el código no lo menciona
+PASS CAMBIOS/1.1/1.1.1/CAMBIOS/CAMBIO-1.1.1-correccion.md existe
+PASS index.html: descripción con cooldown y topes informativos
+PASS Versión 1.1.5 en config.js
+PASS Versión 1.1.5 en README y encabezado
+PASS CAMBIOS/1.1/1.1.2/CAMBIOS/CAMBIO-1.1.2.md existe
+PASS CAMBIOS/1.1/1.1.3/CAMBIOS/CAMBIO-1.1.3.md existe
+PASS CAMBIOS/1.1/1.1.4/CAMBIOS/CAMBIO-1.1.4.md existe
+PASS V1: pestaña oculta durante la cola: la cola termina sin pausa
+PASS V1: el log tiene "Pestaña oculta." y "Pestaña visible." con hora
+PASS V1: cada espera de writeDelay tiene su línea de precisión, con al menos una con la pestaña oculta
+PASS V1: la espera real nunca es menor que la planeada (2 líneas)
+PASS V1: sin proceso activo no se registran cambios de visibilidad
+PASS V1b: retraso de temporizador registrado con el valor medido (1789 ms)
+Not implemented: navigation to another Document
+PASS V2: pestaña oculta durante el escaneo: el escaneo termina verificado
+PASS V2: las esperas del escaneo con etiqueta tienen su línea de precisión
+PASS V10: "Durante escaneo" muestra las cuentas leídas (30)
+PASS V3: verificación positiva: ok con la evidencia en el detalle
+PASS V3b: verificación lenta (250 ms) con writeDelay de 100 ms: la espera termina con la verificación (542 ms), ok y luego la siguiente
+PASS V3b: verificación rápida: el ok se registra dentro de la espera y la siguiente acción espera los 400 ms (738 ms entre clicks)
+PASS V4: sigue seguida con disparador del mismo handle: un reintento y ok tras la segunda verificación
+PASS V4: el reintento pasa por la espera de writeDelay antes del segundo click (554 ms, writeDelay 60 a 80)
+PASS V4: disparador de otra cuenta: ningún click (error de handle de 1.1.0)
+PASS V6: ambiguo (sin ningún botón): pausa con error, sin otro click, cuenta primera
+PASS V6: ambiguo (los dos botones): pausa con error, sin otro click, cuenta primera
+PASS V6: con los dos botones no aparece el mensaje de R2.f
+PASS V7: sin botón de followLabels: pausa con "No se encontró el botón de seguir en el perfil. Sin evidencia de dejar de seguir.", sin ok
+PASS V9: sin cola el tiempo total muestra "-"
+PASS V9: sin mediciones usa el promedio de config.js y dice "(teórico)" (Tiempo total aprox.: 0:08:00 (teórico))
+PASS V9: con mediciones usa el promedio medido, sin "(teórico)" (Tiempo total aprox.: 0:00:02, esperado 0:00:02, 3 pendientes, esperas 802/802/104/792/800/119/785, cooldowns 205/200)
+PASS V9: con writeDelay de 100 ms el promedio medido incluye la verificación (601 ms, teórico 100 ms)
+PASS V10: con 0 se muestran igual
+PASS V10: "Durante unfollow" cuenta solo los ok de la cola actual (2 en la primera; 0 y después 1 en la segunda)
+PASS V10: los dos contadores están en la fila de la cola
+PASS V11: "Dejaste de seguir a @lo2." aparece antes de "Cola borrada: cola terminada."
+PASS V8: ningún click en un botón de texto "Seguir" o "Follow" en ninguna prueba
+PASS V8: el código no hace click sobre followButtons
+PASS V12: config.js con pauseOnHidden false, followLabels ["Seguir","Follow"] y versión 1.1.5
+PASS CAMBIOS/1.1/1.1.5/CAMBIOS/CAMBIO-1.1.5.md existe
+
+139 de 139 pasan.
