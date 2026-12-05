@@ -1,5 +1,5 @@
 /*
- * XManagmentStudio 1.1.5 - Modulo 1, Mi cuenta.
+ * XManagmentStudio 1.1.6 - Modulo 1, Mi cuenta.
  * Corre en x.com dentro de la sesion del usuario. Requiere window.XMS_CONFIG (config.js).
  * No usa la API de X ni credenciales. Lee y actua sobre el DOM.
  */
@@ -50,14 +50,20 @@
 
   // Parada pedida. kind 'user' es el boton Detener, el unico que dice "Detenido por el usuario".
   // kind 'replaced' es otra version cargada en la misma pestana.
-  var STOP_TEXT = { user: 'Detenido por el usuario', replaced: 'Reemplazado por otra versión' };
+  // kind 'lock' (1.1.6): otro proceso tomo el bloqueo mientras este corria.
+  var STOP_TEXT = { user: 'Detenido por el usuario', replaced: 'Reemplazado por otra versión', lock: 'Otro proceso tomó el bloqueo' };
 
   function StopError(kind) {
     this.name = 'StopError';
-    this.kind = kind === 'replaced' ? 'replaced' : 'user';
+    this.kind = STOP_TEXT[kind] ? kind : 'user';
     this.message = STOP_TEXT[this.kind];
   }
   StopError.prototype = Object.create(Error.prototype);
+
+  // B1 de 1.1.6: el escaneo no suma cuentas en stallRounds rondas seguidas sin llegar al total.
+  // Pausa con el parcial guardado. withRetry no lo reintenta.
+  function ScanStallError(reason) { this.name = 'ScanStallError'; this.message = reason; }
+  ScanStallError.prototype = Object.create(Error.prototype);
 
   // La pestana de X quedo oculta durante un proceso. Pausa, no es error ni advertencia.
   function HiddenError() { this.name = 'HiddenError'; this.message = 'Pestaña oculta'; }
@@ -144,7 +150,9 @@
   }
 
   // Estados que cierran una cuenta: no se vuelve a actuar sobre ella.
-  var FINAL_STATUSES = { ok: true, already: true, mutual: true };
+  // omitida_te_sigue (B3 de 1.1.6) reemplaza a mutual en las entradas nuevas. mutual sigue
+  // valiendo para el historial anterior.
+  var FINAL_STATUSES = { ok: true, already: true, mutual: true, omitida_te_sigue: true };
 
   function doneSet() {
     var set = {};
@@ -213,21 +221,117 @@
   // detenerlos si otra version reemplaza a esta instancia.
   var timers = { render: null, heartbeat: null };
 
-  function acquireLock() {
+  // A2 de 1.1.6: el bloqueo es un latido. xms.lock guarda { owner, ts }. El dueno lo renueva
+  // cada LOCK_RENEW_MS. Vale solo si ts tiene menos de LOCK_VALID_MS y el dueno contesta un
+  // ping por BroadcastChannel en LOCK_PING_MS. Al contestar, el dueno renueva ts: una pestana
+  // oculta con temporizadores frenados sigue siendo duena si esta viva.
+  // Reemplaza a C.lockStaleMs, que queda sin uso.
+  var LOCK_RENEW_MS = 5000;
+  var LOCK_VALID_MS = 15000;
+  var LOCK_PING_MS = 700;
+  var LOCK_CHANNEL = 'xms.lock';
+  var LOCK_STALE_MSG = 'Lock vencido borrado: el proceso anterior no respondía.';
+  var lockHeld = false;
+  var pongWait = null;
+
+  // owner desde 1.1.6. id en las versiones anteriores.
+  function lockOwner(l) { return l ? String(l.owner || l.id || '') : ''; }
+
+  function writeLock() { save(K.lock, { owner: INSTANCE_ID, ts: Date.now() }); }
+
+  function postLock(msg) {
+    try { if (PAGE.chan) PAGE.chan.postMessage(msg); } catch (e) { /* canal cerrado */ }
+  }
+
+  // Mensajes del canal del bloqueo. Contesta solo si esta instancia tiene el bloqueo y un proceso activo.
+  function onLockMsg(m) {
+    if (!m || typeof m !== 'object') return;
+    if (m.type === 'ping' && m.owner === INSTANCE_ID) {
+      if (!lockHeld || !run.active) return;
+      writeLock();
+      postLock({ type: 'pong', owner: INSTANCE_ID, nonce: m.nonce });
+    } else if (m.type === 'pong' && pongWait && m.nonce === pongWait.nonce && m.owner === pongWait.owner) {
+      var done = pongWait.resolve;
+      pongWait = null;
+      done(true);
+    }
+  }
+
+  // true si owner contesta, false si no, null si no hay canal para preguntar.
+  function pingOwner(owner) {
+    if (!PAGE.chan) return Promise.resolve(null);
+    return new Promise(function (resolve) {
+      var nonce = INSTANCE_ID + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      pongWait = { nonce: nonce, owner: owner, resolve: resolve };
+      postLock({ type: 'ping', owner: owner, nonce: nonce });
+      setTimeout(function () {
+        if (pongWait && pongWait.nonce === nonce) { pongWait = null; resolve(false); }
+      }, LOCK_PING_MS);
+    });
+  }
+
+  function lockFresh(l) { return !!l && typeof l.ts === 'number' && Date.now() - l.ts < LOCK_VALID_MS; }
+
+  // 'free': no hay bloqueo. 'mine': lo tiene este proceso. 'busy': lo tiene otro proceso vivo.
+  // 'stale': vencido (sin latido reciente o sin respuesta del dueno).
+  async function lockState() {
     var l = load(K.lock, null);
-    if (l && l.id !== INSTANCE_ID && Date.now() - l.ts < C.lockStaleMs) return false;
-    save(K.lock, { id: INSTANCE_ID, ts: Date.now() });
+    if (!l) return 'free';
+    var owner = lockOwner(l);
+    if (owner === INSTANCE_ID) return lockHeld && run.active ? 'mine' : 'stale';
+    var answer = await pingOwner(owner);
+    // Se relee: el dueno pudo liberarlo o renovarlo mientras se esperaba la respuesta.
+    var now = load(K.lock, null);
+    if (!now) return 'free';
+    if (lockOwner(now) !== owner) return 'busy';
+    if (answer === null) return lockFresh(now) ? 'busy' : 'stale';
+    return answer && lockFresh(now) ? 'busy' : 'stale';
+  }
+
+  function clearStaleLock() {
+    try { localStorage.removeItem(K.lock); } catch (e) { /* sin acceso */ }
+    logMsg(LOCK_STALE_MSG);
+  }
+
+  function stopHeartbeat() {
+    if (timers.heartbeat) clearInterval(timers.heartbeat);
+    timers.heartbeat = null;
+  }
+
+  function startHeartbeat() {
+    stopHeartbeat();
     timers.heartbeat = setInterval(function () {
-      save(K.lock, { id: INSTANCE_ID, ts: Date.now() });
-    }, Math.floor(C.lockStaleMs / 4));
+      if (!lockHeld || !run.active) { stopHeartbeat(); return; }
+      var cur = load(K.lock, null);
+      if (cur && lockOwner(cur) !== INSTANCE_ID) {
+        // Otro proceso lo dio por vencido y lo tomo: este proceso se pausa sin pisarlo.
+        lockHeld = false;
+        stopHeartbeat();
+        logMsg('Otro proceso tomó el bloqueo. Se pausa este proceso.');
+        if (!run.pause) run.pause = 'lock';
+        return;
+      }
+      writeLock();
+    }, LOCK_RENEW_MS);
+  }
+
+  async function acquireLock() {
+    var st = await lockState();
+    if (st === 'busy') return false;
+    if (st === 'stale') clearStaleLock();
+    writeLock();
+    lockHeld = true;
+    startHeartbeat();
     return true;
   }
 
+  // Se llama en Detener, en el fin de cada proceso (pausa por error, fin de cola, cualquier
+  // corte) y en pagehide. Solo borra el bloqueo si es de esta instancia.
   function releaseLock() {
-    if (timers.heartbeat) clearInterval(timers.heartbeat);
-    timers.heartbeat = null;
+    stopHeartbeat();
+    lockHeld = false;
     var l = load(K.lock, null);
-    if (l && l.id === INSTANCE_ID) {
+    if (l && lockOwner(l) === INSTANCE_ID) {
       try { localStorage.removeItem(K.lock); } catch (e) { /* sin acceso */ }
     }
   }
@@ -284,19 +388,55 @@
     return r;
   }
 
-  (function patchNetwork() {
+  // Observacion de una llamada de red. null si la URL no se vigila. La fase se toma al enviar:
+  // una lectura enviada antes del click sigue siendo lectura.
+  function netTap(url, method) {
+    if (!watchedUrl(url)) return null;
+    var read = isReadCall(method);
+    return {
+      status: function (s) { if (s === 429) flagNet('HTTP 429 en ' + shortUrl(url), '429'); },
+      error: function () { flagNet('Error de red en ' + shortUrl(url), 'network', read && !(run && run.writing), shortUrl(url)); }
+    };
+  }
+
+  /* Enganches de pagina (A2 de 1.1.6) -------------------------------- */
+
+  // Los listeners de la pagina (visibilitychange, pagehide, pageshow), el canal del bloqueo y el
+  // parche de fetch y XMLHttpRequest se crean una sola vez por pagina y quedan en
+  // window.__xmsActive. Cada instancia nueva solo se anota en window.__xmsActive.inst: volver a
+  // cargar el script, o arrancar y detener procesos, no duplica nada.
+  function installPageHooks() {
+    var A = window.__xmsActive;
+    if (A && A.installed) return A;
+    A = { installed: true, inst: null, chan: null };
+    window.__xmsActive = A;
+    var call = function (name, arg) {
+      var i = A.inst;
+      if (i && typeof i[name] === 'function') return i[name](arg);
+      return null;
+    };
+    document.addEventListener('visibilitychange', function () { call('onVisibility'); });
+    window.addEventListener('pagehide', function () { call('onPageHide'); });
+    window.addEventListener('pageshow', function (ev) { call('onPageShow', ev); });
+    try {
+      if (typeof window.BroadcastChannel === 'function') {
+        A.chan = new window.BroadcastChannel(LOCK_CHANNEL);
+        A.chan.onmessage = function (ev) { call('onLockMsg', ev && ev.data); };
+      }
+    } catch (e) { A.chan = null; }
     var origFetch = window.fetch;
     if (origFetch) {
       window.fetch = function (input, init) {
         var url = typeof input === 'string' ? input : (input && input.url);
         var method = (init && init.method) || (input && typeof input !== 'string' && input.method) || 'GET';
-        // La fase se toma al enviar: una lectura enviada antes del click sigue siendo lectura.
-        var read = isReadCall(method);
-        return origFetch.apply(this, arguments).then(function (res) {
-          if (res && res.status === 429 && watchedUrl(url)) flagNet('HTTP 429 en ' + shortUrl(url), '429');
+        var tap = call('netTap', { url: url, method: method });
+        var p = origFetch.apply(this, arguments);
+        if (!tap) return p;
+        return p.then(function (res) {
+          if (res) tap.status(res.status);
           return res;
         }, function (err) {
-          if (err && err.name !== 'AbortError' && watchedUrl(url)) flagNet('Error de red en ' + shortUrl(url), 'network', read && !(run && run.writing), shortUrl(url));
+          if (err && err.name !== 'AbortError') tap.error();
           throw err;
         });
       };
@@ -310,18 +450,25 @@
     };
     XMLHttpRequest.prototype.send = function () {
       var xhr = this;
-      if (watchedUrl(xhr.__xmsUrl)) {
-        var read = isReadCall(xhr.__xmsMethod);
-        xhr.addEventListener('load', function () {
-          if (xhr.status === 429) flagNet('HTTP 429 en ' + shortUrl(xhr.__xmsUrl), '429');
-        });
-        xhr.addEventListener('error', function () {
-          flagNet('Error de red en ' + shortUrl(xhr.__xmsUrl), 'network', read && !(run && run.writing), shortUrl(xhr.__xmsUrl));
-        });
+      var tap = call('netTap', { url: xhr.__xmsUrl, method: xhr.__xmsMethod });
+      if (tap) {
+        xhr.addEventListener('load', function () { tap.status(xhr.status); });
+        xhr.addEventListener('error', function () { tap.error(); });
       }
       return XS.apply(this, arguments);
     };
-  })();
+    return A;
+  }
+
+  var PAGE = installPageHooks();
+  PAGE.inst = {
+    id: INSTANCE_ID,
+    onVisibility: function () { onVisibilityChange(); },
+    onPageHide: function () { onPageHide(); },
+    onPageShow: function (ev) { onPageShow(ev); },
+    onLockMsg: function (m) { onLockMsg(m); },
+    netTap: function (o) { return netTap(o.url, o.method); }
+  };
 
   function shortUrl(url) {
     try {
@@ -747,6 +894,9 @@
 
   function fmtTotal(total) { return total === null || total === undefined ? '?' : String(total); }
 
+  // B1 de 1.1.6: rondas sin cuentas nuevas antes de pausar un escaneo que no llego al total.
+  function stallRounds() { return C.scan.stallRounds > 0 ? C.scan.stallRounds : 8; }
+
   // La unica pasada del escaneo, desde el inicio de la pagina hasta el final.
   // Devuelve { seen, incomplete }: incomplete es true si se agotaron los reintentos de red.
   // Con resume (estado parcial) arranca con las cuentas ya leidas y sigue la numeracion de
@@ -777,6 +927,9 @@
     await sleep(rand(T.readDelay));
 
     var stall = 0;
+    // B1 de 1.1.6: rondas de la racha sin avance en las que el scroll no se movio.
+    var stallScroll = 0;
+    var lastScrollY = null;
     var extra = 0;
     var netTries = 0;
     var lastSeen = Object.keys(seen).length;
@@ -814,11 +967,18 @@
       if (added > 0) catchUp = false;
       // Al reanudar, recorrer cuentas ya leidas no es estar trabado, salvo al final de la pagina.
       var counts = !(catchUp && !atBottom);
-      if (added === 0) { if (counts) stall++; } else stall = 0;
+      if (added === 0) { if (counts) stall++; } else { stall = 0; stallScroll = 0; }
+      var sy = Math.round(window.scrollY || 0);
       if (added === 0 && counts) {
+        if (lastScrollY !== null && sy === lastScrollY) stallScroll++;
+        var pageH = document.documentElement.scrollHeight;
+        var mainEl = document.querySelector(SEL.main);
+        var listH = mainEl ? mainEl.scrollHeight : null;
         logMsg(tag + ', ronda ' + round + ' sin cuentas nuevas: leídas ' + nowSeen + ' de ' + fmtTotal(total) +
-          ', al final: ' + (atBottom ? 'sí' : 'no') + '.');
+          ', al final: ' + (atBottom ? 'sí' : 'no') + ', scroll ' + sy + ' px, altura ' + pageH + ' px.');
+        diagWrite('scan_stall', { round: round, read: nowSeen, total: total, atBottom: atBottom, scrollY: sy, pageHeight: pageH, listHeight: listH });
       }
+      lastScrollY = sy;
       // a. Llego al contador (o lo paso) y la ultima ronda no agrego cuentas.
       if (total !== null && nowSeen >= total && added === 0) {
         reason = nowSeen === total ? 'la cantidad llegó al contador' : 'la cantidad pasó el contador';
@@ -841,6 +1001,13 @@
         // b. Al final de la pagina, sin intentos extra disponibles (o sin contador).
         reason = total === null ? 'llegó al final, sin contador para comparar' : 'llegó al final y se agotaron los intentos extra';
         break;
+      }
+      // B1 de 1.1.6: sin avance en stallRounds rondas seguidas y sin llegar al total. Se pausa
+      // con el parcial guardado, sin reintentar. Al final de la pagina rigen los intentos extra
+      // de arriba, que cortan antes.
+      if (total !== null && nowSeen < total && stall >= stallRounds()) {
+        throw new ScanStallError('El escaneo no avanza: ' + Object.keys(all).length + ' cuentas leídas de ' + total +
+          '. Scroll sin cambios en ' + stallScroll + ' rondas.');
       }
       if (stall >= C.scan.maxStallRounds * 3) {
         reason = C.scan.maxStallRounds * 3 + ' rondas sin cuentas nuevas sin llegar al final';
@@ -903,7 +1070,9 @@
         // Un error de lectura (D-28) si se reintenta: solo ocurre antes del click.
         var readErr = e instanceof ReadNetError;
         // La verificacion posterior (D-36) tampoco: ya hubo un click.
-        if (!readErr && (isControlError(e) || e instanceof UnverifiedError || e instanceof UnconfirmedError || e instanceof VerifyError)) throw e;
+        // Un escaneo trabado (B1 de 1.1.6) tampoco: pausa sin reintentar en silencio.
+        if (!readErr && (isControlError(e) || e instanceof UnverifiedError || e instanceof UnconfirmedError || e instanceof VerifyError ||
+          e instanceof ScanStallError)) throw e;
         if (attempt >= T.maxRetries) {
           // El error de lectura lo registra processQueue al pausar la cola.
           if (!readErr) logError(context, e.message);
@@ -1269,6 +1438,7 @@
     }
     logMsg('Diálogo de confirmación abierto al reanudar. Se toca "' + btnText(d.cancel) + '". Motivo: la acción sobre @' + handle +
       ' no se confirmó, la cuenta sigue seguida y se repite la acción completa.');
+    diagClick('cancel', d.cancel, handle);
     d.cancel.click();
     try {
       await waitFor(function () { return !confirmDialog(); }, T.elementTimeout, 'que se cierre el diálogo de confirmación');
@@ -1330,6 +1500,9 @@
     if (!p.found && p.others.length) throw mismatchError(handle, p.others);
     if (!p.found) throw new UnverifiedError(UNVERIFIED_ACTION);
 
+    // B4 de 1.1.6: antes del click, lo que falte de writeDelay desde el ultimo click que escribio,
+    // tambien despues de Reanudar o de recargar. En el flujo normal ya paso y no espera nada.
+    await waitWriteGap();
     var trigger = findTrigger(handle).trigger;
     if (!trigger) throw new Error('El botón de dejar de seguir de @' + handle + ' desapareció antes del click.');
     if (isDisabled(trigger)) throw new WarnError('Botón de dejar de seguir deshabilitado en @' + handle);
@@ -1364,6 +1537,7 @@
           C.unfollowAriaPrefixes[0] + handle + '". Se reintenta el click una sola vez, después de la espera.');
         // Cada click que escribe pasa por la espera de writeDelay antes del siguiente.
         await finishWriteWindow(win);
+        await waitWriteGap();
         var again = findTrigger(handle).trigger;
         if (!again) {
           logMsg('@' + handle + ': el botón de dejar de seguir ya no está antes del reintento. No se hace ningún click.');
@@ -1382,6 +1556,7 @@
   // Click en el disparador y en "Dejar de seguir" del dialogo. Espera que el dialogo se cierre.
   // Devuelve la ventana de writeDelay que arranca con la confirmacion: { start, planned, ch0, hid0 }.
   async function clickAndConfirm(handle, trigger) {
+    diagClick('trigger', trigger, handle);
     trigger.click();
     await sleep(rand(T.clickSettle));
     var d;
@@ -1392,8 +1567,11 @@
       throw new UnconfirmedError('@' + handle + ': después del click en "' + btnText(trigger) + '" no apareció el diálogo de confirmación de X.');
     }
     if (isDisabled(d.confirm)) throw new WarnError('Confirmación deshabilitada en @' + handle);
+    diagClick('confirm', d.confirm, handle);
     d.confirm.click();
     var win = { start: Date.now(), planned: rand(T.writeDelay), ch0: vis.changes, hid0: tabHidden() };
+    // B4 de 1.1.6: el click que escribe queda en xms.state con su writeDelay.
+    setPState({ lastWriteAt: win.start, lastWriteDelay: win.planned });
     run.waitUntil = win.start + win.planned;
     run.waitLabel = 'Próxima acción';
 
@@ -1446,6 +1624,19 @@
     var real = Date.now() - win.start;
     logWait('Próxima acción', win.start, win.planned, real, win.hid0 || tabHidden() || vis.changes !== win.ch0);
     noteWriteWait(real);
+  }
+
+  // B4 de 1.1.6: espera hasta lastWriteAt + writeDelay de ese click (xms.state). Nunca mas que
+  // writeDelay.max, por si el reloj cambio. Devuelve los ms esperados.
+  async function waitWriteGap() {
+    var s = getPState();
+    if (!s.lastWriteAt) return 0;
+    var gap = typeof s.lastWriteDelay === 'number' ? s.lastWriteDelay : T.writeDelay.min;
+    var left = Math.min(s.lastWriteAt + gap - Date.now(), T.writeDelay.max);
+    if (left <= 0) return 0;
+    logMsg('Falta completar writeDelay desde el último click que escribió (' + clockText(s.lastWriteAt) + '): se esperan ' + Math.round(left) + ' ms antes del click.');
+    await sleep(left, 'Próxima acción');
+    return left;
   }
 
   // Mediciones del proceso para el tiempo total aproximado (D-37).
@@ -1573,9 +1764,10 @@
         if (isControlError(e) && inAction) {
           var why = e instanceof HiddenError || e instanceof StopError ? e.message : 'Advertencia';
           addHistory(handle, 'unfollow', 'interrupted', why);
+          // B2 de 1.1.6: el resultado va al log antes de guardar la cola.
+          logMsg('@' + handle + ': acción interrumpida (' + why.toLowerCase() + '). Queda primera en la cola.');
           q.interrupted = handle;
           saveQueue(q);
-          logMsg('@' + handle + ': acción interrumpida (' + why.toLowerCase() + '). Queda primera en la cola.');
           throw e;
         }
         if (e instanceof HiddenError) throw e;
@@ -1609,10 +1801,17 @@
       // Primero el historial, despues la cola. Si algo corta entre ambos,
       // reconcileQueue limpia la cola en la siguiente vuelta. unverified no es estado final:
       // se saca de esta cola, pero una cola nueva la vuelve a incluir.
-      addHistory(handle, 'unfollow', result, detail);
-      // R5 de 1.1.5: la linea del ok va antes de saveQueue, que escribe "Cola borrada" si la
-      // cola se vacia.
-      if (result === 'ok') logMsg('Dejaste de seguir a @' + handle + '.');
+      // B3 de 1.1.6: la cuenta que te sigue queda como omitida_te_sigue (antes mutual).
+      addHistory(handle, 'unfollow', result === 'mutual' ? 'omitida_te_sigue' : result, detail);
+      // R5 de 1.1.5 y B2 de 1.1.6: la linea del resultado (ok, sin verificar u omitida) va antes
+      // de saveQueue, que escribe "Cola borrada" si la cola se vacia.
+      if (result === 'ok') {
+        logMsg('Dejaste de seguir a @' + handle + '.');
+      } else if (result === 'unverified') {
+        logMsg('@' + handle + ': cuenta sin verificar, se salta. Motivo: ' + detail + ' Queda en el historial como unverified y no suma a ningún contador.');
+      } else {
+        logMsg('@' + handle + ' te sigue. Se omite.');
+      }
       q.items.shift();
       delete q.interrupted;
       saveQueue(q, 'cola terminada');
@@ -1633,9 +1832,10 @@
         // D-37: contador "Durante unfollow" de la cola actual.
         setPState({ queueOk: (getPState().queueOk || 0) + 1 });
       } else if (result === 'unverified') {
-        logMsg('@' + handle + ': cuenta sin verificar, se salta. Motivo: ' + detail + ' Queda en el historial como unverified y no suma a ningún contador.');
+        // Resumen de la cola (B3 de 1.1.6). No es un contador de acciones.
+        setPState({ queueUnverified: (getPState().queueUnverified || 0) + 1 });
       } else {
-        logMsg('@' + handle + ' te sigue. Se omite.');
+        setPState({ queueFollowsYou: (getPState().queueFollowsYou || 0) + 1 });
       }
       render();
 
@@ -1675,7 +1875,14 @@
         await sleep(rand(T.readDelay), 'Lectura');
       }
     }
-    setStatus('idle', 'Cola terminada.');
+    setStatus('idle', 'Cola terminada. ' + queueSummary());
+  }
+
+  // Resumen de la cola actual (B3 de 1.1.6), desde los contadores de xms.state.
+  function queueSummary() {
+    var s = getPState();
+    return 'Resumen: ' + (s.queueOk || 0) + ' dejadas de seguir, ' + (s.queueFollowsYou || 0) + ' omitidas porque te siguen, ' +
+      (s.queueUnverified || 0) + ' sin verificar.';
   }
 
   /* ------------------------------------------------------------------ */
@@ -1684,6 +1891,7 @@
 
   var run = {
     active: false,
+    starting: false,      // pidiendo el bloqueo (A2 de 1.1.6)
     kind: '',
     pause: null,          // primera causa de pausa: 'hidden', 'user' (Detener) o 'replaced'
     writing: false,       // entre el click de dejar de seguir y su verificacion (D-28)
@@ -1744,12 +1952,17 @@
     var token = scanToken;
     scanToken = null;
     if (kind === 'scan' && !token) { logMsg('Inicio de escaneo rechazado: no vino de Escanear following ni de Reanudar escaneo.'); return; }
-    if (run.active) { logMsg('Ya hay un proceso activo.'); return; }
+    if (run.active || run.starting) { logMsg('Ya hay un proceso activo.'); return; }
     var check = refreshPreflight();
     if (!check.ok) { logMsg('No se puede iniciar: ' + check.message); render(); return; }
     run.me = check.handle;
     if (isHidden()) { logMsg('No se puede iniciar con la pestaña de X oculta.'); return; }
-    if (!acquireLock()) { logMsg('Hay otro proceso activo en otra pestaña.'); return; }
+    // El bloqueo puede preguntar al dueno (A2 de 1.1.6): mientras tanto no arranca otro proceso.
+    run.starting = true;
+    render();
+    var got = false;
+    try { got = await acquireLock(); } finally { run.starting = false; }
+    if (!got) { logMsg('Hay otro proceso activo en otra pestaña.'); render(); return; }
     run.active = true;
     run.kind = kind;
     run.pause = null;
@@ -1757,7 +1970,10 @@
     run.cooldowns = [];
     clearNetFlag();
     net.watching = true;
+    // A1 de 1.1.6: el tipo de proceso queda en xms.state para la reconciliacion al recargar.
+    setPState({ kind: kind });
     setStatus('running', '');
+    diagStart();
     try {
       await fn();
       if (getPState().status === 'running') setStatus('idle', kind === 'scan' ? 'Escaneo terminado.' : '');
@@ -1768,6 +1984,12 @@
       if (e instanceof WarnError) {
         setStatus('stopped_warning', 'Detenido por advertencia: ' + e.message + '. Revisá tu cuenta antes de reanudar.' + partialTxt);
         logError(kind, e.message);
+      } else if (e instanceof ScanStallError) {
+        // B1 de 1.1.6: pausa sin reintento, con el parcial guardado.
+        setStatus('paused_error', e.message + partialTxt);
+        logError(kind, e.message);
+      } else if (e instanceof StopError && e.kind === 'lock') {
+        setStatus('paused_error', 'Pausado: otro proceso tomó el bloqueo.' + (kind === 'scan' ? partialTxt : ' La cola queda guardada. Apretá Reanudar cola para seguir.'));
       } else if (e instanceof StopError && e.kind === 'replaced') {
         setStatus('paused_replaced', 'Pausado: se cargó otra versión en esta pestaña.' +
           (kind === 'scan' ? partialTxt : ' La cola queda guardada.'));
@@ -1786,6 +2008,8 @@
         logError(kind, e.message);
       }
     } finally {
+      // C8 de 1.1.6: el diagnostico se apaga en Detener, pausa por error y fin de cola: todos pasan por aca.
+      diagStop();
       job = null;
       net.watching = false;
       run.active = false;
@@ -1820,8 +2044,10 @@
   // D-07 (inactivo con behavior.pauseOnHidden en false): al ocultarse la pestana se marca la
   // pausa. La toma guard() antes de la siguiente lectura o accion. Volver a la pestana no
   // reanuda nada: se reanuda con el boton.
+  // Desde 1.1.6 el listener es el de la pagina (installPageHooks), creado una sola vez.
   function onVisibilityChange() {
     vis.changes++;
+    diagWrite('visibility', { visibilityState: document.visibilityState });
     if (run.active) logMsg(tabHidden() ? 'Pestaña oculta.' : 'Pestaña visible.');
     if (!isHidden() || !run.active || run.pause) return;
     run.pause = 'hidden';
@@ -1829,7 +2055,199 @@
       '. Se pausa el proceso. Motivo: pestaña oculta.');
   }
 
-  document.addEventListener('visibilitychange', onVisibilityChange);
+  // A2 de 1.1.6: al salir de la pagina (recarga, cierre) se libera el bloqueo y se apaga el
+  // diagnostico. xms.state queda como estaba: la pagina siguiente lo reconcilia (A1).
+  function onPageHide() {
+    diagStop();
+    releaseLock();
+  }
+
+  // Pagina restaurada desde la cache del navegador con un proceso vivo: vuelve a tomar el bloqueo.
+  function onPageShow(ev) {
+    if (!ev || !ev.persisted || !run.active || lockHeld) return;
+    writeLock();
+    lockHeld = true;
+    startHeartbeat();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Diagnostico del segundo plano (C de 1.1.6)                          */
+  /* ------------------------------------------------------------------ */
+
+  // Solo registra. No hace clicks, no llama a focus() ni a scrollIntoView(), no modifica el DOM
+  // de X y no cambia esperas ni estados (C10). Se crea al arrancar un proceso y se apaga al
+  // terminar (C8). Los registros van a localStorage xms.diag.
+  var DG = C.diagnostics || {};
+  var DIAG_KEY = 'xms.diag';
+  var DIAG_ANIM_MAX = 50;
+  var DIAG_AFTER_MS = [500, 8000];
+  var ANIM_EVENTS = ['transitionstart', 'transitionend', 'transitioncancel', 'animationstart', 'animationend', 'animationcancel'];
+  var diag = { on: false, observer: null, animOn: false, animCount: 0, probe: null, rafId: null, rafTimer: null, timers: [] };
+
+  function msClock() {
+    var d = new Date();
+    return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()) + '.' + String(d.getMilliseconds()).padStart(3, '0');
+  }
+
+  // Una entrada { t, ev, hidden, ...datos }. Descarta las mas viejas por encima de maxEntries.
+  function diagWrite(ev, data) {
+    if (!diag.on) return;
+    try {
+      var raw = localStorage.getItem(DIAG_KEY);
+      var list = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(list)) list = [];
+      var e = { t: msClock(), ev: ev, hidden: tabHidden() };
+      if (data) Object.keys(data).forEach(function (k) { e[k] = data[k]; });
+      list.push(e);
+      var max = DG.maxEntries > 0 ? DG.maxEntries : 400;
+      if (list.length > max) list = list.slice(list.length - max);
+      localStorage.setItem(DIAG_KEY, JSON.stringify(list));
+    } catch (err) { /* sin espacio o sin acceso: el diagnostico no frena nada */ }
+  }
+
+  function dialogNodes() {
+    return toArray(document.querySelectorAll(SEL.dialog)).filter(function (d) { return !d.closest('#' + C.ui.rootId); });
+  }
+
+  function shortText(el, n) { return String((el && el.textContent) || '').replace(/\s+/g, ' ').trim().slice(0, n); }
+
+  function dialogsIn(node) {
+    if (!node || node.nodeType !== 1) return [];
+    if (node.matches && node.matches(SEL.dialog)) return [node];
+    return node.querySelectorAll ? toArray(node.querySelectorAll(SEL.dialog)) : [];
+  }
+
+  // C5: dialogos que entran y salen del DOM. C6: con algun dialogo presente se escuchan las animaciones.
+  function onDiagMutations(records) {
+    if (!diag.on) return;
+    try {
+      records.forEach(function (r) {
+        toArray(r.addedNodes).forEach(function (n) {
+          dialogsIn(n).forEach(function (d) {
+            diag.animCount = 0;
+            diagWrite('dialog_add', { dialogCount: dialogNodes().length, text: shortText(d, 60) });
+          });
+        });
+        toArray(r.removedNodes).forEach(function (n) {
+          dialogsIn(n).forEach(function (d) {
+            diagWrite('dialog_remove', { dialogCount: dialogNodes().length, text: shortText(d, 60) });
+          });
+        });
+      });
+      if (dialogNodes().length) animOn(); else animOff();
+    } catch (e) { /* el diagnostico no frena nada */ }
+  }
+
+  function onDiagAnim(e) {
+    if (!diag.on || diag.animCount >= DIAG_ANIM_MAX) return;
+    diag.animCount++;
+    var t = e.target;
+    var cls = t && t.getAttribute ? (t.getAttribute('class') || '') : '';
+    diagWrite('anim', { type: e.type, className: String(cls).slice(0, 60) });
+  }
+
+  function animOn() {
+    if (diag.animOn) return;
+    ANIM_EVENTS.forEach(function (n) { document.addEventListener(n, onDiagAnim, true); });
+    diag.animOn = true;
+  }
+
+  function animOff() {
+    if (!diag.animOn) return;
+    ANIM_EVENTS.forEach(function (n) { document.removeEventListener(n, onDiagAnim, true); });
+    diag.animOn = false;
+  }
+
+  // C4: sonda de requestAnimationFrame con setTimeout encadenado. Sin respuesta en rafTimeoutMs,
+  // rafDelayMs null.
+  function probeRaf() {
+    diag.probe = null;
+    if (!diag.on) return;
+    var t0 = Date.now();
+    var done = false;
+    var finish = function (delay) {
+      if (done) return;
+      done = true;
+      if (diag.rafTimer) { clearTimeout(diag.rafTimer); diag.rafTimer = null; }
+      if (delay === null && diag.rafId !== null && typeof window.cancelAnimationFrame === 'function') {
+        try { window.cancelAnimationFrame(diag.rafId); } catch (e) { /* sin raf */ }
+      }
+      diag.rafId = null;
+      diagWrite('raf', { rafDelayMs: delay });
+      if (diag.on) diag.probe = setTimeout(probeRaf, DG.probeEveryMs > 0 ? DG.probeEveryMs : 2000);
+    };
+    diag.rafTimer = setTimeout(function () { diag.rafTimer = null; finish(null); }, DG.rafTimeoutMs > 0 ? DG.rafTimeoutMs : 5000);
+    try {
+      diag.rafId = window.requestAnimationFrame(function () { finish(Date.now() - t0); });
+    } catch (e) { diag.rafId = null; }
+  }
+
+  // C7: antes de cada click que escribe, y a los 500 y 8000 ms, el estado del dialogo y de los botones.
+  function diagClick(label, btn, handle) {
+    if (!diag.on) return;
+    try {
+      diagWrite('click', { label: label, dialogPresent: dialogNodes().length > 0 });
+      DIAG_AFTER_MS.forEach(function (ms) {
+        var id = setTimeout(function () {
+          diag.timers = diag.timers.filter(function (x) { return x !== id; });
+          if (!diag.on) return;
+          var cd = confirmDialog();
+          diagWrite('click_after', {
+            label: label,
+            afterMs: ms,
+            dialogPresent: dialogNodes().length > 0,
+            triggerPresent: !!(handle && findTrigger(handle).trigger),
+            confirmBtnPresent: !!(cd && cd.confirm),
+            btnConnected: !!(btn && btn.isConnected),
+            btnDisabled: !!(btn && btn.isConnected && isDisabled(btn)),
+            confirmBtnDisabled: !!(cd && cd.confirm && isDisabled(cd.confirm))
+          });
+        }, ms);
+        diag.timers.push(id);
+      });
+    } catch (e) { /* el diagnostico no frena nada */ }
+  }
+
+  // C8: window.__xmsDiagActive evita dos diagnosticos a la vez en la pagina.
+  function diagStart() {
+    if (!DG.enabled || diag.on) return;
+    var prev = window.__xmsDiagActive;
+    if (prev && prev.owner !== INSTANCE_ID && typeof prev.stop === 'function') {
+      try { prev.stop(); } catch (e) { /* instancia vieja */ }
+    }
+    diag.on = true;
+    diag.animCount = 0;
+    window.__xmsDiagActive = { owner: INSTANCE_ID, stop: diagStop };
+    try {
+      diag.observer = new MutationObserver(onDiagMutations);
+      diag.observer.observe(document.body, { childList: true, subtree: true });
+    } catch (e) { diag.observer = null; }
+    if (dialogNodes().length) animOn();
+    diag.probe = setTimeout(probeRaf, DG.probeEveryMs > 0 ? DG.probeEveryMs : 2000);
+    logMsg('Diagnóstico activo: registros en localStorage xms.diag.');
+    diagWrite('diag_on', { kind: run.kind });
+  }
+
+  function diagStop() {
+    if (!diag.on) return;
+    diagWrite('diag_off', { kind: run.kind });
+    diag.on = false;
+    if (diag.observer) { try { diag.observer.disconnect(); } catch (e) { /* sin observer */ } }
+    diag.observer = null;
+    animOff();
+    if (diag.probe) clearTimeout(diag.probe);
+    diag.probe = null;
+    if (diag.rafTimer) clearTimeout(diag.rafTimer);
+    diag.rafTimer = null;
+    if (diag.rafId !== null && typeof window.cancelAnimationFrame === 'function') {
+      try { window.cancelAnimationFrame(diag.rafId); } catch (e) { /* sin raf */ }
+    }
+    diag.rafId = null;
+    diag.timers.forEach(function (id) { clearTimeout(id); });
+    diag.timers = [];
+    if (window.__xmsDiagActive && window.__xmsDiagActive.owner === INSTANCE_ID) window.__xmsDiagActive = null;
+    logMsg('Diagnóstico apagado.');
+  }
 
   var MODE_TEXT = { all: 'todos los non-mutuals', selected: 'solo los seleccionados', except: 'todos menos los seleccionados' };
 
@@ -1896,7 +2314,7 @@
     }
     var nq = { mode: mode, items: targets, total: targets.length, createdAt: new Date().toISOString(), source: source };
     saveQueue(nq);
-    setPState({ unverifiedRun: 0, queueOk: 0 });
+    setPState({ unverifiedRun: 0, queueOk: 0, queueFollowsYou: 0, queueUnverified: 0 });
     logMsg('Cola creada: ' + targets.length + ' cuentas, modo ' + MODE_TEXT[mode] + '.' + (partial ? ' ' + partialQueueLabel(nq) +
       '. Sale de un escaneo parcial: terminar el escaneo no la amplía.' : ''));
     startProcess('queue', function () { return processQueue({ resumed: false }); });
@@ -1965,6 +2383,8 @@
     if (!run.active) return;
     logMsg('Botón Detener (' + clickVia(ev) + ').');
     if (!run.pause) run.pause = 'user';
+    // A2 de 1.1.6: Detener libera el bloqueo en el acto, sin esperar que el proceso termine de cortar.
+    releaseLock();
   }
 
   // Otra version cargada en la misma pestana detiene esta instancia con su propio motivo.
@@ -2362,11 +2782,12 @@
       ? partialQueueLabel(q) + ' (' + q.items.length + ' pendientes)'
       : 'Cola: ' + q.items.length + ' pendientes';
     // D-37: contadores, siempre visibles aunque sean 0.
-    ui.unfollowCount.textContent = 'Durante unfollow: ' + (ps.queueOk || 0) + ' cuentas dejadas de seguir.';
+    ui.unfollowCount.textContent = 'Durante unfollow: ' + (ps.queueOk || 0) + ' cuentas dejadas de seguir. Omitidas porque te siguen: ' +
+      (ps.queueFollowsYou || 0) + '.';
     var scanned = scanning && run.scanCount ? run.scanCount : (scan ? scan.followingCount || 0 : 0);
     ui.scanCount.textContent = 'Durante escaneo: ' + scanned + ' cuentas escaneadas.';
 
-    var busy = run.active;
+    var busy = run.active || run.starting;
     var blocked = !(pf && pf.ok);
     // D-27: con un escaneo parcial guardado (y sin escanear) se puede crear una cola parcial.
     // Si no hay non-mutuals leidas, el click lo explica en el log.
@@ -2398,15 +2819,40 @@
   /* Arranque                                                            */
   /* ------------------------------------------------------------------ */
 
-  // Si la pestana se cerro con un proceso en curso, queda pausado con su propio motivo.
+  // A1 de 1.1.6: al cargar se reconcilia lo guardado (xms.lock, xms.state, xms.queue) con lo que
+  // corre de verdad. Si el bloqueo es de un proceso vivo en otra pestana, no se toca nada.
+  // Si no, un bloqueo vencido se borra y un proceso que quedo "en curso" se pasa a pausa:
+  // la cola, a paused_error con RELOAD_QUEUE_MSG; el escaneo, a paused_reload como antes.
+  // La cola no se toca: ni se borra ni se reconcilia con el historial (eso pasa al reanudar).
   // No usa paused_user: ese estado es solo del boton Detener.
-  var initial = getPState();
-  if (initial.status === 'running' || initial.status === 'long_pause' || initial.status === 'cooldown') {
+  var RELOAD_QUEUE_MSG = 'Interrumpida por recarga de la página. Revisá el perfil y apretá Reanudar cola.';
+
+  async function reconcileOnLoad() {
+    // Otra version en esta misma pestana: se pausa sola (paused_replaced) y libera su bloqueo.
+    if (replacedVersion) return;
+    var st = 'free';
+    try { st = await lockState(); } catch (e) { st = 'free'; }
+    if (st === 'busy') {
+      logMsg('Hay un proceso activo en otra pestaña. El estado guardado no se toca.');
+      render();
+      return;
+    }
+    if (st === 'stale') clearStaleLock();
+    var initial = getPState();
+    if (run.active || !(initial.status === 'running' || initial.status === 'long_pause' || initial.status === 'cooldown')) { render(); return; }
     var initScan = getScan();
-    setPState({ status: 'paused_reload', reason: 'El proceso anterior se cortó al cerrar o recargar la pestaña. ' +
-      (initScan && initScan.partial ? 'El escaneo quedó guardado como parcial: apretá Reanudar escaneo.' : 'La cola quedó guardada.') });
+    var q = getQueue();
+    var hasQueue = !!(q && q.items && q.items.length);
+    var wasQueue = initial.kind ? initial.kind === 'queue' : hasQueue && !(initScan && initScan.partial);
+    if (wasQueue && hasQueue) {
+      setPState({ status: 'paused_error', reason: RELOAD_QUEUE_MSG });
+      logMsg(RELOAD_QUEUE_MSG);
+    } else {
+      setPState({ status: 'paused_reload', reason: 'El proceso anterior se cortó al cerrar o recargar la pestaña. ' +
+        (initScan && initScan.partial ? 'El escaneo quedó guardado como parcial: apretá Reanudar escaneo.' : 'La cola quedó guardada.') });
+    }
+    render();
   }
-  reconcileQueue();
 
   buildUI();
   if (replacedVersion) {
@@ -2414,6 +2860,7 @@
     if (!replacedVersion.clean) logMsg('Esa versión no se puede detener desde acá. Si estaba corriendo un proceso, recargá la pestaña.');
   }
   render();
+  reconcileOnLoad();
   timers.render = setInterval(function () { if (ui.host && ui.host.style.display !== 'none') render(); }, 1000);
 
   window.__XMS__ = { show: show, hide: hide, stop: stopReplaced, version: C.version, timers: timers };

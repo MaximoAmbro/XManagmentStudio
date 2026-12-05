@@ -2,15 +2,28 @@
 
 Herramienta para revisar y dejar de seguir, en X, las cuentas que no te siguen de vuelta. Corre desde tu propia sesión en x.com mediante un bookmarklet. No usa la API de X, tokens ni credenciales.
 
-Versión actual: 1.1.5. Cubre el Módulo 1, Mi cuenta.
+Versión actual: 1.1.6. Cubre el Módulo 1, Mi cuenta.
 
-Estado: la 1.1.0 fue la primera versión con la lógica de dejar de seguir funcionando de punta a punta, y la 1.1.1, la 1.1.2, la 1.1.3, la 1.1.4 y la 1.1.5 son parches sobre ella. La prueba real de la 1.1.0 se hace con la 1.1.5 instalada. La versión 1.0 quedó cerrada con la 1.0.6, y la 1.0.7 y la 1.0.8 fueron parches.
+Estado: la 1.1.0 fue la primera versión con la lógica de dejar de seguir funcionando de punta a punta, y la 1.1.1, la 1.1.2, la 1.1.3, la 1.1.4, la 1.1.5 y la 1.1.6 son parches sobre ella. La prueba real de la 1.1.0 se hace con la 1.1.6 instalada. La versión 1.0 quedó cerrada con la 1.0.6, y la 1.0.7 y la 1.0.8 fueron parches.
 
 ## Acceso
 
 Página principal: https://maximoambro.github.io/XManagmentStudio/
 
-La versión 1.1.5 tiene acceso abierto. Cualquiera puede instalar el bookmarklet desde esa página.
+La versión 1.1.6 tiene acceso abierto. Cualquiera puede instalar el bookmarklet desde esa página.
+
+### Cambios en 1.1.6
+
+Parche sobre la 1.1.5. Si tenías el marcador de la 1.1.5, borralo y arrastrá el nuevo.
+
+- **Recargar la página ya no rompe la cola.** Al cargar, el script compara lo guardado con lo que corre de verdad. Si la cola había quedado "en curso" por la página anterior, pasa a "Pausado (error)" con "Interrumpida por recarga de la página. Revisá el perfil y apretá Reanudar cola.". La cola no se borra ni se modifica: se muestra tal cual y "Reanudar cola" sigue desde la primera cuenta pendiente.
+- **El bloqueo entre pestañas es un latido.** `xms.lock` guarda el dueño y la hora del último latido. El dueño lo renueva cada 5 segundos. Vale solo si el latido tiene menos de 15 segundos y el dueño contesta un aviso entre pestañas. "Detener", una pausa por error, el fin de la cola y cerrar o recargar la pestaña lo liberan. Un bloqueo vencido se borra al arrancar y el log dice "Lock vencido borrado: el proceso anterior no respondía.". Los listeners de la página se crean una sola vez, aunque detengas y reinicies muchas veces o vuelvas a tocar el marcador.
+- **El escaneo que no avanza se pausa.** Si pasan 8 rondas seguidas sin cuentas nuevas (`scan.stallRounds`) sin llegar al contador del perfil y sin estar al final de la lista, el escaneo pasa a "Pausado (error)" con "El escaneo no avanza: N cuentas leídas de T. Scroll sin cambios en R rondas." y guarda el parcial, sin reintentar. Cada ronda sin avance deja en el log la posición del scroll y la altura de la página.
+- **Orden del log.** El resultado de cada cuenta (dejada de seguir, sin verificar, omitida o interrumpida) se escribe antes de "Cola borrada".
+- **Cuentas que te siguen.** Una cuenta de la cola que resulta seguirte queda en el historial como `omitida_te_sigue` (antes `mutual`) y se cuenta en el resumen: "Cola terminada. Resumen: X dejadas de seguir, Y omitidas porque te siguen, Z sin verificar." y "Omitidas porque te siguen: N." en el panel.
+- **Reanudar no acorta la espera.** La hora del último click que dejó de seguir queda en `xms.state`. Antes de cualquier click de dejar de seguir, también después de "Reanudar cola" o de recargar, el script espera lo que falte de esa espera entre acciones.
+- **Diagnóstico del segundo plano.** Mientras corre un proceso, el script registra en `localStorage` `xms.diag` los cambios de visibilidad, cuánto tarda el navegador en dibujar un cuadro, cuándo aparece y desaparece el diálogo de confirmación, sus animaciones y el estado del diálogo antes y después de cada click. Solo registra: no cambia clicks, esperas ni estados. Se copia desde la consola con `copy(localStorage.getItem('xms.diag'))`. Se apaga con `diagnostics.enabled: false` en `config.js`.
+- **Pendientes.** Las cuentas verificadas que figuran como que te siguen, los arrobas de las descripciones que entran como cuentas seguidas y el botón "Seguir" de la columna lateral necesitan el HTML real de X para corregirse. El corte del unfollow con la pestaña oculta se diagnostica en esta versión y se corrige cuando se confirme la causa.
 
 ### Cambios en 1.1.5
 
@@ -218,13 +231,13 @@ Con un escaneo parcial guardado también se puede crear una cola, desde la 1.1.3
 
 Cualquier parada pausa la cola y la deja guardada: "Detener", un error o una advertencia. La cola solo se borra con "Descartar cola", al confirmar una cola nueva o cuando no le quedan cuentas.
 
-Para cada cuenta, el script abre su perfil y confirma que muestra "@cuenta". Si aparece la marca "Te sigue", la registra como `mutual` y no toca nada. Si no, busca el botón "Siguiendo" cuyo `aria-label` dice "Dejar de seguir a @cuenta", lo toca y confirma en el diálogo con "Dejar de seguir". Después, durante la espera entre acciones, revisa el perfil: registra `ok` solo si aparece el botón "Seguir" y ya no está el "Siguiendo" de esa cuenta. Si sigue el "Siguiendo", reintenta el click una vez; si sigue otra vez, o si no hay evidencia clara, pausa la cola por error. Si el botón nombra a otra cuenta, no hace click y registra el error. Si el perfil no muestra el botón, la cuenta se salta como `unverified`. Después de 3 cuentas seguidas en esa situación, la cola se pausa con el estado "Pausado (sin botón de dejar de seguir)".
+Para cada cuenta, el script abre su perfil y confirma que muestra "@cuenta". Si aparece la marca "Te sigue", la registra como `omitida_te_sigue` (`mutual` hasta la 1.1.5) y no toca nada. Si no, busca el botón "Siguiendo" cuyo `aria-label` dice "Dejar de seguir a @cuenta", lo toca y confirma en el diálogo con "Dejar de seguir". Después, durante la espera entre acciones, revisa el perfil: registra `ok` solo si aparece el botón "Seguir" y ya no está el "Siguiendo" de esa cuenta. Si sigue el "Siguiendo", reintenta el click una vez; si sigue otra vez, o si no hay evidencia clara, pausa la cola por error. Si el botón nombra a otra cuenta, no hace click y registra el error. Si el perfil no muestra el botón, la cuenta se salta como `unverified`. Después de 3 cuentas seguidas en esa situación, la cola se pausa con el estado "Pausado (sin botón de dejar de seguir)".
 
 Cada 5 a 15 acciones `ok` hay un cooldown de 1 a 5 minutos, con su línea en el log. No hay tope: la cola sigue hasta terminar, salvo que la pauses, que X muestre una advertencia o que salte el corte de seguridad de 3 cuentas seguidas sin botón de dejar de seguir.
 
 ### Barra de estado
 
-- Estado: inactivo, activo, pausado (cooldown, error, sin botón de dejar de seguir, pestaña oculta, detenido por el usuario, pestaña recargada, otra versión cargada o esperando tu decisión), detenido (advertencia).
+- Estado: inactivo, activo, pausado (cooldown, error, sin botón de dejar de seguir, pestaña oculta, detenido por el usuario, pestaña recargada, otra versión cargada o esperando tu decisión). Desde la 1.1.6 una cola cortada por una recarga queda en "Pausado (error)" con "Interrumpida por recarga de la página. Revisá el perfil y apretá Reanudar cola.", detenido (advertencia).
 - Sesión: acciones `ok` hechas en esta pestaña. Solo informa.
 - Hoy: acciones `ok` del día. Se reinicia con la fecha local. Solo informa.
 - Cooldown en: acciones `ok` que faltan para el próximo cooldown.
@@ -287,7 +300,7 @@ Todo se guarda en el `localStorage` de x.com:
 
 El contador de sesión va en `sessionStorage`. Se reinicia al abrir una pestaña nueva, no al recargar.
 
-Una cuenta registrada como hecha en el historial (`ok` o `mutual`) no se vuelve a procesar. Una cuenta `unverified` se saca solo de la cola en curso: una cola nueva la vuelve a incluir. Cada operación fallida se reintenta hasta 2 veces con espera creciente (15 y 30 segundos). Si sigue fallando, el proceso se pausa y el error queda registrado. La cuenta queda primera en la cola. Desde la 1.1.1 hay una excepción: si el diálogo de confirmación no aparece después del click, o si sigue abierto después de confirmar, no se reintenta y la cola se pausa por error en el acto. Desde la 1.1.5, si después de confirmar la cuenta sigue con "Siguiendo", el click se reintenta una sola vez (ver "Cambios en 1.1.5").
+Una cuenta registrada como hecha en el historial (`ok`, `omitida_te_sigue` o `mutual`) no se vuelve a procesar. Una cuenta `unverified` se saca solo de la cola en curso: una cola nueva la vuelve a incluir. Cada operación fallida se reintenta hasta 2 veces con espera creciente (15 y 30 segundos). Si sigue fallando, el proceso se pausa y el error queda registrado. La cuenta queda primera en la cola. Desde la 1.1.1 hay una excepción: si el diálogo de confirmación no aparece después del click, o si sigue abierto después de confirmar, no se reintenta y la cola se pausa por error en el acto. Desde la 1.1.5, si después de confirmar la cuenta sigue con "Siguiendo", el click se reintenta una sola vez (ver "Cambios en 1.1.5").
 
 El historial se escribe antes de sacar la cuenta de la cola. Si algo corta entre los dos pasos, la cola se limpia contra el historial en la siguiente vuelta.
 
@@ -334,7 +347,7 @@ Cuando X cambia su interfaz, lo normal es que solo haya que tocar los selectores
 - La detección de 429 se apoya en observar `fetch` y `XMLHttpRequest` de la página. Si X cambia cómo hace sus llamadas, queda la detección por mensajes y redirecciones.
 - La diferencia entre lectura y escritura sale del método HTTP de cada llamada que hace X (`GET` es lectura). Las llamadas las hace la página, no el script. Si X lee datos con `POST`, ese error de red sigue deteniendo como advertencia.
 - Un error de lectura que aparece durante una espera (entre acciones o en un cooldown) no corta la espera: lo toma la lectura siguiente, que es la que se reintenta.
-- Una cola parcial sale de una lista provisional. Una marca "Te sigue" que el escaneo todavía no vio puede dejar una cuenta mutual en la cola. El chequeo en el perfil antes de dejar de seguir la vuelve a revisar y la registra como `mutual`.
+- Una cola parcial sale de una lista provisional. Una marca "Te sigue" que el escaneo todavía no vio puede dejar una cuenta mutual en la cola. El chequeo en el perfil antes de dejar de seguir la vuelve a revisar y la registra como `omitida_te_sigue`.
 - Si X deja de mostrar la marca "Te sigue" en una cuenta que sí te sigue, esa cuenta aparece como non-mutual. El chequeo en su perfil antes de dejar de seguir la vuelve a revisar.
 
 ## Roadmap
@@ -343,7 +356,7 @@ La versión 1.0 (Módulo 1, Mi cuenta: escaneo de following, non-mutuals y accio
 
 | Versión | Alcance |
 |---|---|
-| 1.1 | Lógica de dejar de seguir. Cerrada con la 1.1.0, con los parches 1.1.1, 1.1.2, 1.1.3, 1.1.4 y 1.1.5. |
+| 1.1 | Lógica de dejar de seguir. Cerrada con la 1.1.0, con los parches 1.1.1, 1.1.2, 1.1.3, 1.1.4, 1.1.5 y 1.1.6. |
 | 1.2 | Scrapear otra cuenta: followers de un @usuario. |
 | 1.3 | Interacciones directas (likes, retweets y citas de un tweet propio) y lógica de seguir. |
 | 2.0 | Traducción a español, inglés, portugués, turco, indonesio, árabe (con soporte RTL) e hindi. |

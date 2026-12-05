@@ -1,0 +1,244 @@
+PASS Handle distinto: no hay click
+PASS Handle distinto: error registrado y cola en pausa
+PASS Mutual: se registra omitida_te_sigue sin click y sigue [cambia por diseño: B3]
+PASS Acción ok: diálogo confirmado y verificación posterior sin botón Seguir
+PASS Modo todos: non-mutuals sin estado final
+PASS Modo seleccionados: solo b2 y d4
+PASS Modo todos menos seleccionados: c3 y e5
+PASS Escaneo sin verificar: los tres modos deshabilitados
+PASS Sin doble confirmación: no hay botón de confirmar cola
+PASS Cooldown 1: después de 5 a 15 ok (9), duración de 1 a 5 min (186 s)
+PASS Cooldown 2: después de 5 a 15 ok (10), duración de 1 a 5 min (107 s)
+PASS Cooldown 3: después de 5 a 15 ok (5), duración de 1 a 5 min (149 s)
+PASS Cooldown: se vuelve a sortear entre 5 y 15 y la cola sigue
+PASS Sin pausa larga: ni en config ni en el log
+PASS Topes: no detienen la cola aunque se pase el número anterior
+PASS Topes: el panel muestra "Sesión: 28" y "Hoy: 153"
+PASS Selección: se conserva entre pausa y reanudación
+PASS Selección: se borra al recargar
+PASS Sin verificar al reanudar: unverified con el detalle pedido, sin click
+PASS Sin verificar al reanudar: no suma a sesión, día ni cooldown
+PASS Sin verificar al reanudar: la cola sigue con las siguientes
+PASS Sin verificar al reanudar: línea de log con hora, handle y motivo
+PASS Reanudar nunca inicia un escaneo
+PASS Lista: la cuenta sin verificar no queda tachada
+PASS Cola nueva: incluye la cuenta unverified
+PASS Sin disparador en una acción normal: unverified sin reintentos y la cola sigue
+PASS Diálogo: queda abierto tras la pausa
+PASS Diálogo con Cancelar y cuenta todavía seguida: acción completa, dos clicks en el disparador y ok recién al final
+PASS Diálogo: al iniciar una cola nueva no se revisa
+PASS Corte: tres unverified seguidas pausan la cola con el estado y el mensaje pedidos
+PASS Corte: ningún click en la cuarta y queda primera en la cola
+PASS Corte: línea de log con hora y motivo
+PASS Corte: no cuenta para el cooldown
+PASS Corte: Reanudar sigue con la siguiente y el contador arranca de 0
+PASS Contador: u, u, ok, u no pausa la cola
+PASS Contador: mutual vuelve el contador a 0 [cambia por diseño: B3]
+PASS Interrumpida unverified: no suma al contador
+PASS Interrumpida ok: no vuelve el contador a 0
+PASS Diálogo sin Cancelar: pausa por error, sin clicks ni navegación
+PASS Diálogo sin Cancelar: detalle en xms.errors y línea de log con hora
+PASS Diálogo cancelado y disparador ausente: unverified con el detalle pedido, nunca ok
+PASS D-14: después del cooldown corre la espera base (1077 ms; cooldown 50 + base 500)
+PASS D-14: mutual y unverified no esperan la base [cambia por diseño: B3] (5 ms, 19 ms)
+PASS D-24: tercera unverified como última de la cola deja paused_error con el mensaje del corte
+PASS D-24: línea de log del corte con hora, sin "Cola terminada."
+PASS D-24: el contador queda en 0
+PASS D-24: dos unverified al final no cortan
+PASS D-25: diálogo ausente, un solo click en el disparador y ninguno en r2
+PASS D-25: diálogo ausente deja paused_error con la cuenta y el paso, no ok
+PASS V5: sigue seguida dos veces: dos clicks como máximo, dos confirmaciones, paused_error sin ok
+PASS N1: primer toque con cola de 5 pendientes no la reemplaza y pide confirmación
+PASS N1: sin confirmar en 8 s se cancela y la cola sigue igual
+PASS N1: con confirmación se borra la anterior con su línea de log y se crea la nueva
+PASS N1: el borrado se registra antes de la creación
+PASS D-11: Detener conserva la cola con las pendientes
+PASS N1b: la cola nueva guarda la referencia del escaneo de origen
+PASS N1b: Reanudar después de Detener no pide confirmación
+PASS N2: con escaneo parcial guardado, Reanudar cola procesa las pendientes
+PASS N2: el escaneo parcial queda intacto
+PASS N2b: cola de otra cuenta no se reanuda
+PASS N2c: cola sin referencia y escaneo parcial: bloquea como en la 1.1.1
+PASS N2c: cola sin referencia y escaneo verificado: reanuda
+PASS N3: config.js writeDelay = 10000 a 50000; cooldown y lectura sin cambios
+PASS N3: esperas medidas entre 10 y 50 s (26, 31, 30, 32, 40, 31, 27, 11, 31, 37, 41, 27)
+PASS Textos: el código y el panel no dicen "35 a 85"
+PASS P1: con escaneo parcial los tres modos están habilitados
+PASS P1: se crea "Cola parcial: 4 de 60" con source.partial y source.total
+PASS P1: línea de log "Cola creada" con el rótulo
+PASS P1: terminar el escaneo después no amplía la cola (pb,pc,pd)
+PASS P1b: modo seleccionados sin selección en un parcial: "No hay cuentas para procesar"
+PASS P1b: primer toque pide confirmación y no toca la cola
+PASS P1b: confirmar reemplaza la cola por la parcial
+PASS P2: parcial sin non-mutuals: se rechaza con el mensaje y sin cola
+PASS P2: escaneo completo sin verificar: los modos siguen deshabilitados
+PASS P3: dos reintentos
+PASS P3: paused_error con el mensaje de D-28 y línea de log
+PASS P3: entrada en xms.errors
+PASS P3: c2 queda primera, sin ok, sin marca y sin contador
+PASS P3: sin advertencia de detención
+PASS P3: Reanudar cola continúa con c2
+PASS P3b: un reintento con éxito, la cola sigue
+PASS P3c: revisión de interrumpida: reintentos, paused_error, sin unverified y la marca se conserva
+PASS P4: 429 durante una escritura: stopped_warning, sin reintento
+PASS P4: error de red en un POST: stopped_warning como antes
+PASS P4: GET fallido después del click: advertencia, sin reintento ni segundo click
+PASS P4: 429 en una lectura: stopped_warning como antes
+PASS P5: esperas, cooldown y reintentos sin cambios; pauseOnHidden en false (D-35)
+PASS Q1: 10000 sorteos de rand(cooldownEvery) entre 5 y 15, con 5 y 15 presentes (5: 870, 15: 927, fuera de rango: 0)
+PASS Q2: la fila "Espera" ya no existe en el panel
+PASS Q2: el contador está en su propia fila, justo encima de la fila de "Copiar log"
+PASS Q2: sin espera el contador muestra "-"
+PASS Q2: durante la espera de writeDelay muestra "Próxima acción m:ss" (Próxima acción 0:05)
+PASS Q2: sin espera vuelve a "-"
+Error: Not implemented: navigation (except hash changes)
+    at module.exports (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\browser\not-implemented.js:9:17)
+    at navigateFetch (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\living\window\navigation.js:77:3)
+    at exports.navigate (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\living\window\navigation.js:55:3)
+    at Timeout._onTimeout (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\living\nodes\HTMLHyperlinkElementUtils-impl.js:81:7)
+    at listOnTimeout (node:internal/timers:605:17)
+    at process.processTimers (node:internal/timers:541:7) undefined
+PASS S1: escaneo con error de red en GET: reintento de red y escaneo verificado
+Error: Not implemented: navigation (except hash changes)
+    at module.exports (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\browser\not-implemented.js:9:17)
+    at navigateFetch (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\living\window\navigation.js:77:3)
+    at exports.navigate (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\living\window\navigation.js:55:3)
+    at Timeout._onTimeout (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\living\nodes\HTMLHyperlinkElementUtils-impl.js:81:7)
+    at listOnTimeout (node:internal/timers:605:17)
+    at process.processTimers (node:internal/timers:541:7) undefined
+PASS S1: escaneo con error de red en POST: reintento de red y escaneo verificado
+Error: Not implemented: navigation (except hash changes)
+    at module.exports (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\browser\not-implemented.js:9:17)
+    at navigateFetch (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\living\window\navigation.js:77:3)
+    at exports.navigate (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\living\window\navigation.js:55:3)
+    at Timeout._onTimeout (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\living\nodes\HTMLHyperlinkElementUtils-impl.js:81:7)
+    at listOnTimeout (node:internal/timers:605:17)
+    at process.processTimers (node:internal/timers:541:7) undefined
+PASS S1: 429 durante el escaneo sigue deteniendo como advertencia y deja el parcial
+PASS S1: desde el parcial real del escaneo se crea "Cola parcial: 11 de 30"
+PASS CAMBIOS/1.1/1.1.1/CAMBIOS/CAMBIO-1.1.1.md existe
+PASS CAMBIO-1.1.0.md tiene la nota de corrección al inicio
+PASS Esc: nunca se dispara un keydown de Escape en ninguna prueba
+PASS Esc: el código no lo menciona
+PASS CAMBIOS/1.1/1.1.1/CAMBIOS/CAMBIO-1.1.1-correccion.md existe
+PASS index.html: descripción con cooldown y topes informativos, versión 1.1.6 [cambia por diseño: versión]
+PASS Versión 1.1.6 en config.js [cambia por diseño: versión]
+PASS Versión 1.1.6 en README y encabezado [cambia por diseño: versión]
+PASS CAMBIOS/1.1/1.1.2/CAMBIOS/CAMBIO-1.1.2.md existe
+PASS CAMBIOS/1.1/1.1.3/CAMBIOS/CAMBIO-1.1.3.md existe
+PASS CAMBIOS/1.1/1.1.4/CAMBIOS/CAMBIO-1.1.4.md existe
+PASS V1: pestaña oculta durante la cola: la cola termina sin pausa
+PASS V1: el log tiene "Pestaña oculta." y "Pestaña visible." con hora
+PASS V1: cada espera de writeDelay tiene su línea de precisión, con al menos una con la pestaña oculta
+PASS V1: la espera real nunca es menor que la planeada (2 líneas)
+PASS V1: sin proceso activo no se registran cambios de visibilidad
+PASS V1b: retraso de temporizador registrado con el valor medido (1801 ms)
+Error: Not implemented: navigation (except hash changes)
+    at module.exports (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\browser\not-implemented.js:9:17)
+    at navigateFetch (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\living\window\navigation.js:77:3)
+    at exports.navigate (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\living\window\navigation.js:55:3)
+    at Timeout._onTimeout (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\living\nodes\HTMLHyperlinkElementUtils-impl.js:81:7)
+    at listOnTimeout (node:internal/timers:605:17)
+    at process.processTimers (node:internal/timers:541:7) undefined
+PASS V2: pestaña oculta durante el escaneo: el escaneo termina verificado
+PASS V2: las esperas del escaneo con etiqueta tienen su línea de precisión
+PASS V10: "Durante escaneo" muestra las cuentas leídas (30)
+PASS V3: verificación positiva: ok con la evidencia en el detalle
+PASS V3b: verificación lenta (250 ms) con writeDelay de 100 ms: la espera termina con la verificación (525 ms), ok y luego la siguiente
+PASS V3b: verificación rápida: el ok se registra dentro de la espera y la siguiente acción espera los 400 ms (708 ms entre clicks)
+PASS V4: sigue seguida con disparador del mismo handle: un reintento y ok tras la segunda verificación
+PASS V4: el reintento pasa por la espera de writeDelay antes del segundo click (557 ms, writeDelay 60 a 80)
+PASS V4: disparador de otra cuenta: ningún click (error de handle de 1.1.0)
+PASS V6: ambiguo (sin ningún botón): pausa con error, sin otro click, cuenta primera
+PASS V6: ambiguo (los dos botones): pausa con error, sin otro click, cuenta primera
+PASS V6: con los dos botones no aparece el mensaje de R2.f
+PASS V7: sin botón de followLabels: pausa con "No se encontró el botón de seguir en el perfil. Sin evidencia de dejar de seguir.", sin ok
+PASS V9: sin cola el tiempo total muestra "-"
+PASS V9: sin mediciones usa el promedio de config.js y dice "(teórico)" (Tiempo total aprox.: 0:08:00 (teórico))
+PASS V9: con mediciones usa el promedio medido, sin "(teórico)" (Tiempo total aprox.: 0:00:02, esperado 0:00:02, 3 pendientes, esperas 786/778/107/772/791/111/787, cooldowns 208/205)
+PASS V9: con writeDelay de 100 ms el promedio medido incluye la verificación (590 ms, teórico 100 ms)
+PASS V10: con 0 se muestran igual
+PASS V10: "Durante unfollow" cuenta solo los ok de la cola actual (2 en la primera; 0 y después 1 en la segunda) [cambia por diseño: B3]
+PASS V10: los dos contadores están en la fila de la cola
+PASS V11: "Dejaste de seguir a @lo2." aparece antes de "Cola borrada: cola terminada."
+PASS A1: con la cola en curso, pagehide libera el bloqueo
+PASS A1: la segunda instancia deja la cola en paused_error con el mensaje de recarga
+PASS A1: la cola no se borra ni se toca al cargar
+PASS A1: Reanudar cola después de la recarga termina la cola
+PASS A1: bloqueo con latido reciente de una página muerta: se borra con "Lock vencido borrado: el proceso anterior no respondía."
+PASS A1: y la cola queda en paused_error con el mensaje, sin borrarse
+PASS A2: con otro proceso vivo, la instancia nueva no toca el estado guardado
+PASS A2: bloqueo vigente (el dueño contesta): bloquea con "Hay otro proceso activo en otra pestaña."
+PASS A2: dueño vivo con latido viejo: contesta, renueva el latido y sigue bloqueando
+PASS A2: Detener libera el bloqueo en el acto
+PASS A2: después de Detener, la otra pestaña reanuda sin el mensaje de bloqueo
+PASS A2: el bloqueo se libera al terminar la cola
+PASS A2: bloqueo vencido ["owner","ts"] (16 s) no bloquea y se borra con el mensaje
+PASS A2: bloqueo vencido ["id","ts"] (31 s) no bloquea y se borra con el mensaje
+PASS A2: sin canal, bloqueo con latido reciente bloquea con el mensaje y sin clicks
+PASS A2: con canal, latido reciente sin respuesta del dueño: se borra y no bloquea
+PASS A2: 5 ciclos de Detener y reiniciar: nunca "Hay otro proceso activo en otra pestaña"
+PASS A2: reiniciar no duplica listeners de página (visibilitychange 1, pagehide 1, pageshow 1)
+PASS A2: el diagnóstico tuvo un solo MutationObserver por proceso y ninguno queda conectado
+PASS A2: volver a cargar el script no agrega listeners ni vuelve a parchear XMLHttpRequest
+PASS A2: con la instancia nueva, un cambio de visibilidad se registra una sola vez
+Error: Not implemented: navigation (except hash changes)
+    at module.exports (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\browser\not-implemented.js:9:17)
+    at navigateFetch (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\living\window\navigation.js:77:3)
+    at exports.navigate (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\living\window\navigation.js:55:3)
+    at Timeout._onTimeout (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\living\nodes\HTMLHyperlinkElementUtils-impl.js:81:7)
+    at listOnTimeout (node:internal/timers:605:17)
+    at process.processTimers (node:internal/timers:541:7) undefined
+PASS B1: 8 rondas sin avance pausan el escaneo con el mensaje
+PASS B1: guarda el escaneo parcial
+PASS B1: cada ronda sin avance registra scroll y altura (8 líneas)
+PASS B1: no reintenta: una sola navegación a la lista y ningún "Reintento"
+PASS B1: las rondas sin avance quedan en xms.diag con scrollY, pageHeight y listHeight
+Error: Not implemented: navigation (except hash changes)
+    at module.exports (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\browser\not-implemented.js:9:17)
+    at navigateFetch (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\living\window\navigation.js:77:3)
+    at exports.navigate (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\living\window\navigation.js:55:3)
+    at Timeout._onTimeout (C:\Users\maxim\AppData\Local\Temp\claude\s\063093300942\scratchpad\node_modules\jsdom\lib\jsdom\living\nodes\HTMLHyperlinkElementUtils-impl.js:81:7)
+    at listOnTimeout (node:internal/timers:605:17)
+    at process.processTimers (node:internal/timers:541:7) undefined
+PASS B1: al final de la lista rigen los intentos extra, no la pausa nueva
+PASS B2: "cuenta sin verificar, se salta" aparece antes de "Cola borrada: cola terminada."
+PASS B2: "te sigue. Se omite." aparece antes de "Cola borrada: cola terminada."
+PASS B3: "te sigue" queda en el historial como omitida_te_sigue, acción unfollow
+PASS B3: se cuenta en el resumen de la cola y en el panel
+PASS B3: una cuenta omitida_te_sigue no vuelve a entrar en una cola nueva
+PASS B2: en la acción interrumpida la línea del log va antes de guardar la cola
+PASS B4: lastWriteAt y lastWriteDelay quedan en xms.state con la pausa de verificación
+PASS B4: después de Reanudar, el click en la misma cuenta espera hasta lastWriteAt + writeDelay (906 ms, writeDelay 900)
+PASS B4: en el flujo normal no hay espera extra
+PASS C2: entradas { t: hh:mm:ss.mmm, ev, hidden }
+PASS C3: visibility con visibilityState en cada cambio
+PASS C4: sonda de requestAnimationFrame con rafDelayMs medido
+PASS C5: dialog_add y dialog_remove con dialogCount y texto (60 caracteres)
+PASS C6: anim con type y className del target
+PASS C7: click antes de cada click que escribe (trigger sin diálogo, confirm con diálogo)
+PASS C7: click_after a los 500 ms con dialogPresent, triggerPresent, confirmBtnPresent y disabled
+PASS C9: líneas "Diagnóstico activo: registros en localStorage xms.diag." y "Diagnóstico apagado."
+PASS C8: al terminar la cola el diagnóstico queda apagado (sin entradas nuevas, sin __xmsDiagActive)
+PASS C4: requestAnimationFrame que no corre: raf con rafDelayMs null
+PASS C6: tope de 50 entradas anim por diálogo
+PASS C2: tope de maxEntries (20): se descartan las más viejas
+PASS C8: Detener con el diálogo abierto apaga observer, listeners de animación, sonda y click_after
+PASS C8: al reiniciar hay un solo observer y al detener ninguno
+PASS C8: pausa por error apaga el diagnóstico
+PASS C1: diagnostics.enabled false: sin xms.diag, sin observer y sin líneas de diagnóstico
+PASS C10: mismos clicks, mismo historial y mismas esperas con y sin diagnóstico
+PASS C10: el código del diagnóstico no hace click, focus ni scrollIntoView, y no modifica el DOM
+PASS Config: version 1.1.6, diagnostics { enabled: true, maxEntries: 400, probeEveryMs: 2000, rafTimeoutMs: 5000 }, scan.stallRounds 8, pauseOnHidden false
+PASS Config: ningún otro valor cambió respecto de 1.1.5 (44676c4)
+PENDIENTE D1: pendiente de fixture (no existe CAMBIOS/1.1/1.1.6/CAMBIOS/fixtures/fila-verificada.html).
+PENDIENTE D2: pendiente de fixture (no existe CAMBIOS/1.1/1.1.6/CAMBIOS/fixtures/fila-con-arroba-en-bio.html).
+PENDIENTE D3: pendiente de fixture (no existe CAMBIOS/1.1/1.1.6/CAMBIOS/fixtures/perfil-siguiendo-y-seguir.html).
+PASS CAMBIOS/1.1/1.1.6/CAMBIOS/CAMBIO-1.1.6.md existe
+PASS V8: ningún click en un botón de texto "Seguir" o "Follow" en ninguna prueba
+PASS V8: el código no hace click sobre followButtons
+PASS V12: config.js con pauseOnHidden false, followLabels ["Seguir","Follow"] y versión 1.1.6 [cambia por diseño: versión]
+PASS CAMBIOS/1.1/1.1.5/CAMBIOS/CAMBIO-1.1.5.md existe
+
+196 de 196 pasan.
+exit: 0

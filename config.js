@@ -7,7 +7,7 @@
  * Tiempos en milisegundos salvo que el nombre diga otra cosa.
  */
 window.XMS_CONFIG = {
-  version: '1.1.5',
+  version: '1.1.6',
 
   // Ritmo y pausas
   timing: {
@@ -30,6 +30,15 @@ window.XMS_CONFIG = {
                              // false desde 1.1.5 (D-35): el proceso sigue en segundo plano
   },
 
+  // Diagnostico del segundo plano (1.1.6). Solo registra, no cambia el comportamiento.
+  // Registros en localStorage 'xms.diag'. Se copian con copy(localStorage.getItem('xms.diag')).
+  diagnostics: {
+    enabled: true,
+    maxEntries: 400,         // se descartan las entradas mas viejas
+    probeEveryMs: 2000,      // cada cuanto se mide requestAnimationFrame
+    rafTimeoutMs: 5000       // sin respuesta en este tiempo, rafDelayMs null
+  },
+
   // Referencia informativa. No frena la cola: desde 1.1.0 no hay tope por sesion ni por dia.
   limits: {
     perSession: 20,
@@ -39,6 +48,7 @@ window.XMS_CONFIG = {
   // Escaneo
   scan: {
     maxStallRounds: 5,       // rondas sin cuentas nuevas al final de la lista
+    stallRounds: 8,          // 1.1.6: rondas seguidas sin cuentas nuevas, sin llegar al total, antes de pausar
     maxRounds: 3000,         // corte de seguridad
     scrollFactor: 0.85,      // fraccion de la altura de la ventana por desplazamiento
     endRetries: 4,           // intentos extra al llegar al final si faltan cuentas
@@ -163,7 +173,7 @@ window.XMS_CONFIG = {
     log: 'xms.log'
   },
 
-  lockStaleMs: 120000,       // un bloqueo sin latido por mas de esto se considera abandonado
+  lockStaleMs: 120000,       // sin uso desde 1.1.6: el bloqueo es un latido de 5 s que vence a los 15 s (xmanagmentstudio.js)
   historyMax: 5000,
   logMax: 200,               // lineas del log que se guardan
   errorsMax: 200,
